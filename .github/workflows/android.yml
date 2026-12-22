@@ -1,0 +1,114 @@
+name: Android CI
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "android/**"
+      - ".github/workflows/android.yml"
+    tags:
+      - "android-v*"
+  pull_request:
+    paths:
+      - "android/**"
+      - ".github/workflows/android.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: Test & Build APK
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: android
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Read version
+        id: version
+        run: echo "version=$(cat VERSION)" >> "$GITHUB_OUTPUT"
+
+      - name: Validate tag matches VERSION
+        if: startsWith(github.ref, 'refs/tags/android-v')
+        run: |
+          TAG_VERSION="${GITHUB_REF_NAME#android-v}"
+          if [ "$TAG_VERSION" != "${{ steps.version.outputs.version }}" ]; then
+            echo "::error::Tag version ($TAG_VERSION) does not match android/VERSION (${{ steps.version.outputs.version }})"
+            exit 1
+          fi
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Ensure Android SDK platform
+        run: |
+          SDK="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          echo "ANDROID_HOME=$SDK"
+          if [ -z "$SDK" ] || [ ! -d "$SDK" ]; then
+            echo "::error::Android SDK not found on runner"
+            exit 1
+          fi
+          if [ ! -d "$SDK/platforms/android-35" ]; then
+            yes | "$SDK/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0" > /dev/null || true
+          fi
+          ls "$SDK/platforms" | tail -5
+
+      - name: Make gradlew executable
+        run: chmod +x gradlew
+
+      - name: Unit tests
+        run: ./gradlew testDebugUnitTest --no-daemon --stacktrace
+
+      - name: Build debug APK
+        env:
+          ANDROID_API_BASE_URL: ${{ vars.ANDROID_API_BASE_URL }}
+        run: ./gradlew assembleDebug --no-daemon --stacktrace
+
+      - name: Rename APK
+        run: |
+          VERSION="${{ steps.version.outputs.version }}"
+          cp app/build/outputs/apk/debug/app-debug.apk "snow-english-android-${VERSION}-debug.apk"
+          ls -lh "snow-english-android-${VERSION}-debug.apk"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-apk-${{ steps.version.outputs.version }}
+          path: android/snow-english-android-*-debug.apk
+          retention-days: 14
+
+  release:
+    name: Create GitHub Release
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/android-v')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Read version
+        id: version
+        run: echo "version=$(cat android/VERSION)" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: android-apk-${{ steps.version.outputs.version }}
+          path: release-assets
+
+      - name: Create release
+        uses: softprops/action-gh-release@v2
+        with:
+          name: "Android v${{ steps.version.outputs.version }}"
+          body: |
+            Snow English Android App `v${{ steps.version.outputs.version }}`（debug 签名）。
+
+            安装：下载 APK 后在 Android 8.0+ 设备上允许"安装未知来源应用"即可安装。
+          files: release-assets/*.apk
+          generate_release_notes: true
