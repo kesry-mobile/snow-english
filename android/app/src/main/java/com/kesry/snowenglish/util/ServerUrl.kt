@@ -1,8 +1,10 @@
 package com.kesry.snowenglish.util
 
-/** 服务器地址规范化：用户可填写根地址或带 /api/v1 的地址，统一存根地址。 */
+/** 服务器地址规范化：用户可填写根地址或带 /api/v1 的地址，统一存根地址。支持 IPv4、域名与 IPv6 字面量。 */
 object ServerUrl {
-    private val PATTERN = Regex("^https?://[A-Za-z0-9.\\-]+(:\\d{1,5})?(/[A-Za-z0-9._~\\-/]*)?$")
+    /** 主机部分：IPv6 字面量（[2001:db8::1]）或普通主机名/IPv4。 */
+    private const val HOST = "(\\[[0-9A-Fa-f:.]+\\]|[A-Za-z0-9.\\-]+)"
+    private val PATTERN = Regex("^https?://$HOST(:\\d{1,5})?(/[A-Za-z0-9._~\\-/]*)?$")
 
     fun normalize(raw: String): String {
         var value = raw.trim()

@@ -34,6 +34,7 @@
 - 包名：`com.kesry.snowenglish`；应用名：`雪英语`。
 - 版本：`android/VERSION` → Gradle 读取为 `versionName`；`versionCode = major*10000 + minor*100 + patch`。
 - 默认服务器地址：`BuildConfig.API_BASE_URL`，由 Gradle 属性 `apiBaseUrl` 提供，默认 `https://api.snow-english.example`；用户可在设置页覆盖。
+- 服务器地址支持 IPv4、域名与 IPv6 字面量：IPv6 需使用方括号形式，如 `http://[2001:db8::1]:18080`（自动追加 `/api/v1`）。
 
 ## 3. 目录结构
 

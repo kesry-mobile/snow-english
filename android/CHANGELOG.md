@@ -3,6 +3,12 @@
 All notable changes to the Snow English Android app are documented here.
 Format based on [Keep a Changelog](https://keepachangelog.com/); versioning follows [SemVer](https://semver.org/).
 
+## [0.1.1] - 2026-12-22
+
+### Fixed
+
+- Server URL validation now accepts IPv6 literal hosts (e.g. `http://[2001:db8::1]:18080`), including with `/api/v1` suffix; input hints updated.
+
 ## [0.1.0] - 2026-12-22
 
 ### Added

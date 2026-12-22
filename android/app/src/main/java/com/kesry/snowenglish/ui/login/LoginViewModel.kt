@@ -47,7 +47,7 @@ class LoginViewModel(private val container: AppContainer) : ViewModel() {
         val state = _uiState.value
         if (state.loading) return
         if (!ServerUrl.isValid(state.serverUrl)) {
-            _uiState.update { it.copy(error = "请输入有效的服务器地址，例如 http://192.168.1.10:8080") }
+            _uiState.update { it.copy(error = "请输入有效的服务器地址，例如 http://192.168.1.10:18080 或 http://[2001:db8::1]:18080") }
             return
         }
         val username = state.username.trim()

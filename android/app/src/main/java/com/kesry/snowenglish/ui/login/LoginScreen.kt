@@ -65,7 +65,7 @@ fun LoginScreen() {
                 value = state.serverUrl,
                 onValueChange = viewModel::onServerUrlChange,
                 label = { Text("服务器地址") },
-                supportingText = { Text("例如 http://192.168.1.10:8080（自动追加 /api/v1）") },
+                supportingText = { Text("例如 http://192.168.1.10:18080 或 http://[2001:db8::1]:18080（自动追加 /api/v1）") },
                 singleLine = true,
                 enabled = !state.loading,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),

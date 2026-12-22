@@ -84,6 +84,18 @@ class ServerUrlTest {
     }
 
     @Test
+    fun supportsIpv6LiteralHosts() {
+        assertTrue(ServerUrl.isValid("http://[2001:db8::1]:18080"))
+        assertTrue(ServerUrl.isValid("http://[2001:db8::1]"))
+        assertTrue(ServerUrl.isValid("https://[2408:820c:a90b:d21::1]:18080"))
+        assertTrue(ServerUrl.isValid("[2001:db8::1]:18080"))
+        assertEquals("http://[2001:db8::1]:18080", ServerUrl.normalize(" [2001:db8::1]:18080/ "))
+        assertEquals("http://[2001:db8::1]:18080", ServerUrl.normalize("http://[2001:db8::1]:18080/api/v1"))
+        assertEquals("http://[2001:db8::1]:18080/api/v1", ServerUrl.apiBase("http://[2001:db8::1]:18080"))
+        assertFalse(ServerUrl.isValid("http://[not-ipv6]:18080"))
+    }
+
+    @Test
     fun isValid_rejectsGarbage() {
         assertFalse(ServerUrl.isValid(""))
         assertFalse(ServerUrl.isValid("   "))

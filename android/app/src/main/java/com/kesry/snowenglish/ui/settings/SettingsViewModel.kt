@@ -127,7 +127,7 @@ class SettingsViewModel(private val container: AppContainer) : ViewModel() {
      */
     fun changeServer(raw: String): Boolean {
         if (!ServerUrl.isValid(raw)) {
-            _uiState.update { it.copy(message = "请输入有效的服务器地址，例如 http://192.168.1.10:8080") }
+            _uiState.update { it.copy(message = "请输入有效的服务器地址，例如 http://192.168.1.10:18080 或 http://[2001:db8::1]:18080") }
             return false
         }
         val normalized = ServerUrl.normalize(raw)
