@@ -20,20 +20,20 @@ function failingProvider(id: ProviderId, calls: ProviderId[]): ProviderFn {
 }
 
 describe('translateText', () => {
-  it('falls back in auto order bing → youdao → mymemory → chrome', async () => {
+  it('falls back in auto order bing → chrome → mymemory for sentences', async () => {
     const calls: ProviderId[] = [];
-    const chrome = vi.fn<ProviderFn>(async () => 'chrome result');
+    const baiduDict = vi.fn<ProviderFn>(async () => 'should not be used');
     const result = await translateText(
       { text: 'Hello world.', to: 'zh-Hans' },
       {
         providers: {
           bing: failingProvider('bing', calls),
-          youdao: failingProvider('youdao', calls),
+          chrome: failingProvider('chrome', calls),
+          baiduDict,
           mymemory: async () => {
             calls.push('mymemory');
             return '你好';
           },
-          chrome,
         },
       },
     );
@@ -42,8 +42,35 @@ describe('translateText', () => {
     expect(result.provider).toBe('mymemory');
     expect(result.requested).toBe('auto');
     expect(result.cached).toBe(false);
-    expect(calls).toEqual(['bing', 'youdao', 'mymemory']);
-    expect(chrome).not.toHaveBeenCalled();
+    expect(calls).toEqual(['bing', 'chrome', 'mymemory']);
+    expect(baiduDict).not.toHaveBeenCalled();
+  });
+
+  it('uses bing first for a sentence and does not call chrome or MyMemory', async () => {
+    const calls: ProviderId[] = [];
+    const result = await translateText(
+      { text: 'Hello world.', to: 'zh-Hans' },
+      {
+        providers: {
+          bing: async () => {
+            calls.push('bing');
+            return '你好世界';
+          },
+          chrome: async () => {
+            calls.push('chrome');
+            return 'Chrome';
+          },
+          mymemory: async () => {
+            calls.push('mymemory');
+            return '和';
+          },
+        },
+      },
+    );
+
+    expect(result.text).toBe('你好世界');
+    expect(result.provider).toBe('bing');
+    expect(calls).toEqual(['bing']);
   });
 
   it('skips providers that are not available in the environment', async () => {
@@ -64,18 +91,18 @@ describe('translateText', () => {
     const bing = vi.fn<ProviderFn>(async () => 'should not be used');
 
     const error = await translateText(
-      { text: 'hello', to: 'zh-Hans', provider: 'youdao' },
+      { text: 'configuration', to: 'zh-Hans', provider: 'baiduDict' },
       {
         providers: {
           bing,
-          youdao: failingProvider('youdao', calls),
+          baiduDict: failingProvider('baiduDict', calls),
         },
       },
     ).catch((reason: unknown) => reason);
 
     expect(error).toBeInstanceOf(ProviderError);
     expect((error as ProviderError).code).toBe('ALL_PROVIDERS_FAILED');
-    expect(calls).toEqual(['youdao']);
+    expect(calls).toEqual(['baiduDict']);
     expect(bing).not.toHaveBeenCalled();
   });
 
@@ -105,9 +132,8 @@ describe('translateText', () => {
       {
         providers: {
           bing: failingProvider('bing', calls),
-          youdao: failingProvider('youdao', calls),
-          mymemory: failingProvider('mymemory', calls),
           chrome: failingProvider('chrome', calls),
+          mymemory: failingProvider('mymemory', calls),
         },
       },
     ).catch((reason: unknown) => reason);
@@ -115,10 +141,10 @@ describe('translateText', () => {
     expect(error).toBeInstanceOf(ProviderError);
     const providerError = error as ProviderError;
     expect(providerError.code).toBe('ALL_PROVIDERS_FAILED');
-    expect(providerError.attempts).toHaveLength(4);
+    expect(providerError.attempts).toHaveLength(3);
     expect(providerError.message).toContain('bing is down');
     expect(providerError.message).toContain('chrome is down');
-    expect(calls).toEqual(['bing', 'youdao', 'mymemory', 'chrome']);
+    expect(calls).toEqual(['bing', 'chrome', 'mymemory']);
   });
 
   it('rejects empty text', async () => {
@@ -130,7 +156,7 @@ describe('translateText', () => {
   it('does not fall back once aborted', async () => {
     const controller = new AbortController();
     const calls: ProviderId[] = [];
-    const youdao = vi.fn<ProviderFn>(async () => 'should not be used');
+    const chrome = vi.fn<ProviderFn>(async () => 'should not be used');
 
     const error = await translateText(
       { text: 'Hello world.', to: 'zh-Hans', signal: controller.signal },
@@ -141,7 +167,7 @@ describe('translateText', () => {
             controller.abort();
             throw new Error('aborted request');
           },
-          youdao,
+          chrome,
         },
       },
     ).catch((reason: unknown) => reason);
@@ -149,7 +175,7 @@ describe('translateText', () => {
     expect(error).toBeInstanceOf(ProviderError);
     expect((error as ProviderError).code).toBe('ABORTED');
     expect(calls).toEqual(['bing']);
-    expect(youdao).not.toHaveBeenCalled();
+    expect(chrome).not.toHaveBeenCalled();
   });
 });
 
@@ -168,34 +194,36 @@ describe('word translation provider order', () => {
     expect(isChineseTarget('ja')).toBe(false);
     expect(isChineseTarget('en')).toBe(false);
 
-    expect(autoProviderOrder('configuration', 'zh-Hans')).toEqual(['bing', 'chrome']);
+    expect(autoProviderOrder('configuration', 'zh-Hans')).toEqual([
+      'baiduDict',
+      'bing',
+      'chrome',
+    ]);
     expect(autoProviderOrder('configuration', 'ja')).toEqual([
       'bing',
-      'youdao',
-      'mymemory',
       'chrome',
+      'mymemory',
     ]);
     expect(autoProviderOrder('Hello world.', 'zh-Hans')).toEqual([
       'bing',
-      'youdao',
-      'mymemory',
       'chrome',
+      'mymemory',
     ]);
   });
 
-  it('uses bing first for a single English word → Chinese and never calls MyMemory', async () => {
+  it('uses baiduDict first for a single English word → Chinese and never calls MyMemory', async () => {
     const calls: ProviderId[] = [];
     const result = await translateText(
       { text: 'configuration', to: 'zh-Hans' },
       {
         providers: {
+          baiduDict: async () => {
+            calls.push('baiduDict');
+            return 'n. 配置; 布局，构造; [化]（分子中原子的）组态，排列; [物]位形，组态';
+          },
           bing: async () => {
             calls.push('bing');
-            return '配置';
-          },
-          youdao: async () => {
-            calls.push('youdao');
-            return '有道';
+            return '必应配置';
           },
           mymemory: async () => {
             calls.push('mymemory');
@@ -209,23 +237,20 @@ describe('word translation provider order', () => {
       },
     );
 
-    expect(result.text).toBe('配置');
-    expect(result.provider).toBe('bing');
+    expect(result.text).toBe('n. 配置; 布局，构造; [化]（分子中原子的）组态，排列; [物]位形，组态');
+    expect(result.provider).toBe('baiduDict');
     expect(result.requested).toBe('auto');
-    expect(calls).toEqual(['bing']);
+    expect(calls).toEqual(['baiduDict']);
   });
 
-  it('falls back from bing to chrome for words, skipping youdao and MyMemory', async () => {
+  it('falls back from baiduDict to bing then chrome for words, skipping MyMemory', async () => {
     const calls: ProviderId[] = [];
     const result = await translateText(
       { text: 'configuration', to: 'zh-Hans' },
       {
         providers: {
+          baiduDict: failingProvider('baiduDict', calls),
           bing: failingProvider('bing', calls),
-          youdao: async () => {
-            calls.push('youdao');
-            return '有道';
-          },
           mymemory: async () => {
             calls.push('mymemory');
             return '和';
@@ -240,7 +265,7 @@ describe('word translation provider order', () => {
 
     expect(result.text).toBe('Chrome 配置');
     expect(result.provider).toBe('chrome');
-    expect(calls).toEqual(['bing', 'chrome']);
+    expect(calls).toEqual(['baiduDict', 'bing', 'chrome']);
   });
 });
 
@@ -304,28 +329,28 @@ describe('translate cache', () => {
     );
   });
 
-  it('versions cache keys to v3 and ignores legacy v2 entries', async () => {
+  it('versions cache keys to v4 and ignores legacy v3 entries', async () => {
     const key = translateCacheKey('configuration', 'zh-Hans', 'auto');
-    expect(key.startsWith('v3\u0000')).toBe(true);
-    expect(key).not.toBe('v2\u0000auto\u0000zh-Hans\u0000configuration');
+    expect(key.startsWith('v4\u0000')).toBe(true);
+    expect(key).not.toBe('v3\u0000auto\u0000zh-Hans\u0000configuration');
 
     const now = 1_000_000;
-    const legacyKey = 'v2\u0000auto\u0000zh-Hans\u0000configuration';
+    const legacyKey = 'v3\u0000auto\u0000zh-Hans\u0000configuration';
     const cache = createMemoryCache(
       { [legacyKey]: { t: '组态', ts: now } },
       () => now,
     );
-    const bing = vi.fn<ProviderFn>(async () => '配置');
+    const baiduDict = vi.fn<ProviderFn>(async () => 'n. 配置; 布局，构造');
     const result = await translateText(
       { text: 'configuration', to: 'zh-Hans' },
-      { providers: { bing }, cache },
+      { providers: { baiduDict }, cache },
     );
 
     expect(result.cached).toBe(false);
-    expect(result.provider).toBe('bing');
-    expect(result.text).toBe('配置');
-    expect(bing).toHaveBeenCalledTimes(1);
-    expect(cache.get(key)).toBe('配置');
+    expect(result.provider).toBe('baiduDict');
+    expect(result.text).toBe('n. 配置; 布局，构造');
+    expect(baiduDict).toHaveBeenCalledTimes(1);
+    expect(cache.get(key)).toBe('n. 配置; 布局，构造');
   });
 
   it('keeps at most 500 cache entries, dropping the oldest', () => {

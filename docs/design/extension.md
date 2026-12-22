@@ -222,12 +222,10 @@ type Message =
 - popup 与 options 均显示当前版本、检查更新按钮、发现新版本提示与更新按钮；options 中说明更新不会清除 `chrome.storage.local`（设置、登录态、待同步队列）。
 - 配置持久化：`chrome.storage.local` 在扩展更新/重新加载后保留（同一扩展 ID）；卸载重装或从不同目录加载 unpacked 扩展会生成新 ID，配置丢失。unpacked 更新方式：下载 zip 解压覆盖同一目录 → `chrome://extensions` 点击"重新加载"（不要移除扩展）。
 
-## 16. 单词翻译质量与缓存版本（v0.3.2）
+## 16. 单词翻译质量、多语境释义与缓存版本（v0.3.3）
 
-- **问题**：v0.3.1 直连 `dict.youdao.com`，但该域名对 `Origin: chrome-extension://` 返回 403；自动链退到 Chrome 内置翻译，`configuration` 被译为“组态”。更早版本则退到 MyMemory 得到“和”。
-- **方案（不依赖服务端）**：Bing provider 改为免费网页版翻译：
-  - `GET https://www.bing.com/translator`（跟随重定向，最终可能是 `https://cn.bing.com/translator`），从页面解析 `IG:"..."`、`data-iid="..."`、`params_AbusePreventionHelper = [<key>,"<token>"`；
-  - `POST {最终 origin}/ttranslatev3?isVertical=1&&IG=<IG>&IID=<IID>`，表单 `fromLang`（`auto` → `auto-detect`）、`to`、`text`、`token`、`key`；
-  - 响应 `[{"translations":[{"text":"配置"}]}]`；页面 token/IG/IID 缓存约 10 分钟，失败/过期重新拉页面并重试一次；保留长文本分块。
-- **自动源**：单个英文单词 → 中文 `bing → chrome`（跳过 MyMemory）；句子/长文本 `bing → youdao → mymemory → chrome`。移除 `youdaoDict` 与有道词典直连。
-- **缓存**：缓存键前缀升为 `v3`（旧 v1/v2 的“和/组态”不再命中）；读取时忽略旧键，扩展安装/启动时清理旧 `translateCache`。
+- **问题**：直连有道接口会对扩展 origin 触发 CORS（`fanyi.youdao.com` 跳转 `error.html` 且无 ACAO），并在控制台报错；Bing/Chrome 对单词只给单一译法（如 `configuration` → “组态”）。
+- **百度词典（单词优先）**：`GET https://fanyi.baidu.com/sug?kw=<word>`，解析 `{errno:0,data:[{k,v}]}`，优先选 `k` 与查询词忽略大小写完全匹配的条目，否则第一条；返回 `v` 多语境释义（`configuration` → `n. 配置; 布局，构造; [化]...; [物]位形，组态`）。仅用于中文目标；短语无词条时回退下一源。
+- **Bing 免费网页版**：`GET https://www.bing.com/translator` 取最终 origin 并解析 `IG`/`data-iid`/`params_AbusePreventionHelper`，`POST {origin}/ttranslatev3?...`；页面 token 缓存约 10 分钟，失败/过期重拉重试一次；用于短语/句子（如 `XML configuration` → `XML 配置`）。
+- **自动链**：单词 `baiduDict → bing → chrome`（跳过 MyMemory）；句子/短语 `bing → chrome → mymemory`。**完全移除有道 provider**（不再请求任何有道域名），消除 CORS 控制台报错。
+- **缓存**：缓存键版本升 `v4`（旧 v1/v2/v3 的“和/组态”等不再命中）；读取/清理兼容旧键，安装/启动时清理旧缓存。

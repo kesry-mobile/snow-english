@@ -1,6 +1,6 @@
 {
   "name": "snow-english-extension",
-  "version": "0.3.2",
+  "version": "0.3.3",
   "private": true,
   "description": "雪英语 Chrome 扩展：免费划词翻译、整页双语对照翻译与生词本同步。",
   "type": "module",

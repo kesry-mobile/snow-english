@@ -5,7 +5,7 @@
  * 以便 content script、service worker、popup、options 与单元测试共用。
  */
 
-export type ProviderId = 'bing' | 'youdao' | 'mymemory' | 'chrome';
+export type ProviderId = 'bing' | 'baiduDict' | 'mymemory' | 'chrome';
 
 /** 设置里的翻译源：auto 表示按顺序回退。 */
 export type ProviderSetting = 'auto' | ProviderId;

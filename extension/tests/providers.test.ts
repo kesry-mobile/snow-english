@@ -14,7 +14,11 @@ import {
   parseMyMemoryResponse,
   translateMyMemory,
 } from '../src/shared/providers/mymemory';
-import { parseYoudaoResponse, translateYoudao } from '../src/shared/providers/youdao';
+import {
+  BAIDU_DICT_URL,
+  parseBaiduDictResponse,
+  translateBaiduDict,
+} from '../src/shared/providers/baiduDict';
 import type { FetchLike } from '../src/shared/types';
 import { ProviderError } from '../src/shared/types';
 
@@ -206,60 +210,107 @@ describe('bing provider', () => {
 });
 
 // ---------------------------------------------------------------------------
-// 有道
+// 百度词典
 // ---------------------------------------------------------------------------
 
-describe('youdao provider', () => {
-  it('POSTs to the JSON endpoint and joins tgt segments', async () => {
+describe('baidu dictionary provider', () => {
+  const configuration =
+    'n. 配置; 布局，构造; [化]（分子中原子的）组态，排列; [物]位形，组态';
+
+  it('parses multi-context definitions for configuration', () => {
+    const data = {
+      errno: 0,
+      data: [
+        { k: 'configuration', v: configuration },
+        { k: 'configurations', v: 'n. 构造; [化学]结构' },
+      ],
+    };
+    expect(parseBaiduDictResponse(data, 'configuration')).toBe(configuration);
+  });
+
+  it('prefers a case-insensitive exact k match and otherwise uses the first entry', () => {
+    const data = {
+      errno: 0,
+      data: [
+        { k: 'javac', v: 'java编译程序' },
+        { k: 'Java', v: 'n. 爪哇; 爪哇产的咖啡; <电脑>在网际网络上的应用程序开发语言' },
+        { k: 'JAVA', v: 'abbr. Jamaica Association of Villas and Apartments' },
+      ],
+    };
+    expect(parseBaiduDictResponse(data, 'java')).toBe(
+      'n. 爪哇; 爪哇产的咖啡; <电脑>在网际网络上的应用程序开发语言',
+    );
+    expect(parseBaiduDictResponse(data, 'javac')).toBe('java编译程序');
+    expect(parseBaiduDictResponse(data, 'unknown')).toBe('java编译程序');
+  });
+
+  it('GETs the sug endpoint with an encoded keyword', async () => {
     const { fetchImpl, calls } = makeFetch(() =>
-      jsonResponse({
-        errorCode: 0,
-        translateResult: [
-          [{ src: 'hello', tgt: '你好' }],
-          [{ src: 'world', tgt: '世界' }],
-        ],
-      }),
+      jsonResponse({ errno: 0, data: [{ k: 'configuration', v: configuration }] }),
     );
 
-    const result = await translateYoudao(
-      { text: 'hello world', from: 'auto', to: 'zh-Hans' },
+    const result = await translateBaiduDict(
+      { text: 'configuration', from: 'auto', to: 'zh-Hans' },
       { fetchImpl },
     );
 
-    expect(result).toBe('你好\n世界');
-    expect(calls[0].init?.method).toBe('POST');
-    expect(calls[0].url.startsWith('https://fanyi.youdao.com/translate?&doctype=json&type=AUTO&i=')).toBe(
-      true,
-    );
-    expect(decodeURIComponent(calls[0].url.split('i=')[1] ?? '')).toBe('hello world');
-  });
-
-  it('rejects on non-200 responses', async () => {
-    const { fetchImpl } = makeFetch(() => textResponse('bad gateway', 502));
-    await expect(
-      translateYoudao({ text: 'hello', from: 'auto', to: 'zh-Hans' }, { fetchImpl }),
-    ).rejects.toMatchObject({ code: 'HTTP_ERROR' });
-  });
-
-  it('does not fall back to a dictionary when the translate endpoint returns an empty result', async () => {
-    const { fetchImpl, calls } = makeFetch(() =>
-      jsonResponse({ errorCode: 0, translateResult: [] }),
-    );
-    await expect(
-      translateYoudao({ text: 'configuration', from: 'auto', to: 'zh-Hans' }, { fetchImpl }),
-    ).rejects.toMatchObject({ code: 'EMPTY_RESULT' });
+    expect(result).toBe(configuration);
     expect(calls).toHaveLength(1);
-    expect(calls[0].url).toContain('fanyi.youdao.com/translate');
+    expect(calls[0].url).toBe(`${BAIDU_DICT_URL}?kw=configuration`);
+    expect(calls[0].init?.method).toBe('GET');
+    const headers = calls[0].init?.headers as Record<string, string>;
+    expect(headers.Accept).toBe('application/json');
   });
 
-  it('parses youdao responses and rejects error codes / empty results', () => {
-    expect(
-      parseYoudaoResponse({ errorCode: 0, translateResult: [[{ src: 'hi', tgt: '嗨' }]] }),
-    ).toBe('嗨');
-    expect(() => parseYoudaoResponse({ errorCode: 50, translateResult: [] })).toThrow(ProviderError);
-    expect(() => parseYoudaoResponse({ errorCode: 0, translateResult: [] })).toThrow(ProviderError);
-    expect(() => parseYoudaoResponse({ errorCode: 0, translateResult: 'oops' })).toThrow(ProviderError);
-    expect(() => parseYoudaoResponse(null)).toThrow(ProviderError);
+  it('URL-encodes phrases and returns EMPTY_RESULT when Baidu has no entries', async () => {
+    const { fetchImpl, calls } = makeFetch(() => jsonResponse({ errno: 0, data: [] }));
+    await expect(
+      translateBaiduDict(
+        { text: 'XML configuration', from: 'auto', to: 'zh-Hans' },
+        { fetchImpl },
+      ),
+    ).rejects.toMatchObject({ code: 'EMPTY_RESULT' });
+    expect(calls[0].url).toBe(`${BAIDU_DICT_URL}?kw=XML%20configuration`);
+  });
+
+  it('rejects errno errors, empty data and malformed responses', async () => {
+    expect(() => parseBaiduDictResponse({ errno: 1, data: [] }, 'configuration')).toThrow(
+      ProviderError,
+    );
+    expect(() => parseBaiduDictResponse({ errno: 0, data: [] }, 'configuration')).toThrow(
+      ProviderError,
+    );
+    expect(() =>
+      parseBaiduDictResponse({ errno: 0, data: [{ k: 'configuration', v: '  ' }] }, 'configuration'),
+    ).toThrow(ProviderError);
+    expect(() => parseBaiduDictResponse(null, 'configuration')).toThrow(ProviderError);
+  });
+
+  it('rejects non-200 responses and non-Chinese targets', async () => {
+    const { fetchImpl, calls } = makeFetch(() => textResponse('bad gateway', 502));
+    await expect(
+      translateBaiduDict({ text: 'configuration', from: 'auto', to: 'zh-Hans' }, { fetchImpl }),
+    ).rejects.toMatchObject({ code: 'HTTP_ERROR' });
+
+    const offlineFetch: FetchLike = async () => {
+      throw new Error('offline');
+    };
+    await expect(
+      translateBaiduDict(
+        { text: 'configuration', from: 'auto', to: 'zh-Hans' },
+        { fetchImpl: offlineFetch },
+      ),
+    ).rejects.toMatchObject({ code: 'NETWORK_ERROR' });
+
+    const unsupported = makeFetch(() => jsonResponse({ errno: 0, data: [] }));
+    await expect(
+      translateBaiduDict(
+        { text: 'configuration', from: 'auto', to: 'en' },
+        { fetchImpl: unsupported.fetchImpl },
+      ),
+    ).rejects.toMatchObject({ code: 'UNSUPPORTED_LANGUAGE' });
+    expect(unsupported.calls).toHaveLength(0);
+    expect(calls).toHaveLength(1);
   });
 });
 

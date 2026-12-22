@@ -3,6 +3,20 @@
 All notable changes to the Snow English Chrome extension are documented here.
 Format based on [Keep a Changelog](https://keepachangelog.com/); versioning follows [SemVer](https://semver.org/).
 
+## [0.3.3] - 2026-12-22
+
+### Added
+
+- Baidu dictionary provider (`baiduDict`, label “百度词典”): `GET https://fanyi.baidu.com/sug?kw=<encoded>`, parsing `{errno:0,data:[{k,v}]}`; selects the entry whose `k` exactly matches the query case-insensitively (e.g. `java` → `Java`), otherwise the first entry, and returns the multi-context `v` (e.g. `configuration` → `n. 配置; 布局，构造; [化]（分子中原子的）组态，排列; [物]位形，组态`). Only used for Chinese targets; non-Chinese targets throw `UNSUPPORTED_LANGUAGE`. `errno≠0`, empty data, network errors and non-200 responses throw `ProviderError`.
+
+### Changed
+
+- Auto order: single English word → Chinese uses `baiduDict → bing → chrome` (skips MyMemory); sentences/phrases use `bing → chrome → mymemory` (MyMemory only as the final fallback).
+- Removed the Youdao provider entirely (provider id/settings/background provider/file/tests); the extension no longer requests any Youdao domain.
+- Translation cache keys bumped to `v4`; old `v3` and earlier entries are ignored and cleaned on install/startup.
+- Provider auto label/options updated to “自动（单词：百度词典优先；句子：必应优先）” and the language hint updated accordingly.
+- Version bumped to `0.3.3` in `manifest.json` and `package.json` (no new permissions).
+
 ## [0.3.2] - 2026-12-22
 
 ### Fixed

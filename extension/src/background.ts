@@ -24,9 +24,9 @@ import {
   removePassageByClientIds,
   takePassageBatch,
 } from './shared/passages';
+import { baiduDictProvider } from './shared/providers/baiduDict';
 import { bingProvider } from './shared/providers/bing';
 import { mymemoryProvider } from './shared/providers/mymemory';
-import { youdaoProvider } from './shared/providers/youdao';
 import { createQueueItem, enqueueWord, removeByClientIds, takeBatch } from './shared/queue';
 import * as store from './shared/storage';
 import { createMemoryCache, translateText } from './shared/translate';
@@ -178,7 +178,7 @@ async function sendToContent<T>(tabId: number, message: Message): Promise<Result
 function createProviders(tabId: number | null): Partial<Record<ProviderId, ProviderFn>> {
   return {
     bing: bingProvider(),
-    youdao: youdaoProvider(),
+    baiduDict: baiduDictProvider(),
     mymemory: mymemoryProvider(),
     chrome: async (req) => {
       if (tabId === null) {
