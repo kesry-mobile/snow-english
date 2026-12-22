@@ -1,0 +1,116 @@
+import type {
+  BilingualStyle,
+  ProviderId,
+  ProviderSetting,
+  Settings,
+  TargetLang,
+} from './types';
+
+/** 扩展版本号需与 manifest.json / package.json 保持一致（CI 会校验后两者）。 */
+export const EXTENSION_VERSION = '0.1.0';
+
+export const STORAGE_KEYS = {
+  settings: 'settings',
+  auth: 'auth',
+  wordQueue: 'wordQueue',
+  translateCache: 'translateCache',
+  lastSync: 'lastSync',
+} as const;
+
+export const DEFAULT_SETTINGS: Settings = {
+  serverUrl: 'https://api.snow-english.example',
+  targetLang: 'zh-Hans',
+  provider: 'auto',
+  bilingualStyle: 'below',
+  autoSaveWord: true,
+  syncIntervalMin: 5,
+  selectionButton: true,
+};
+
+export const PROVIDER_IDS: readonly ProviderId[] = ['bing', 'youdao', 'mymemory', 'chrome'];
+
+/** auto 模式下的回退顺序。 */
+export const AUTO_PROVIDER_ORDER: readonly ProviderId[] = ['bing', 'youdao', 'mymemory', 'chrome'];
+
+export const PROVIDER_SETTINGS: readonly ProviderSetting[] = ['auto', ...PROVIDER_IDS];
+
+export const TARGET_LANGS: readonly TargetLang[] = ['zh-Hans', 'zh-Hant', 'en', 'ja', 'ko'];
+
+export const BILINGUAL_STYLES: readonly BilingualStyle[] = ['below', 'inline'];
+
+export const PROVIDER_LABELS: Record<ProviderSetting, string> = {
+  auto: '自动（必应 → 有道 → MyMemory → Chrome 内置）',
+  bing: '必应翻译',
+  youdao: '有道翻译',
+  mymemory: 'MyMemory',
+  chrome: 'Chrome 内置翻译',
+};
+
+export const PROVIDER_SHORT_LABELS: Record<ProviderSetting, string> = {
+  auto: '自动',
+  bing: '必应',
+  youdao: '有道',
+  mymemory: 'MyMemory',
+  chrome: 'Chrome 内置',
+};
+
+export const LANG_LABELS: Record<TargetLang, string> = {
+  'zh-Hans': '简体中文',
+  'zh-Hant': '繁体中文',
+  en: '英文',
+  ja: '日文',
+  ko: '韩文',
+};
+
+/** 划词与整页翻译允许的最大文本长度（字符）。 */
+export const MAX_TEXT_LENGTH = 2000;
+
+export const PAGE_TRANSLATE_CONCURRENCY = 3;
+
+export const MAX_QUEUE_SIZE = 2000;
+
+export const SYNC_BATCH_SIZE = 100;
+
+export const TRANSLATE_CACHE_MAX_ENTRIES = 500;
+
+export const TRANSLATE_CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+
+/** 超过该长度的文本/译文不写入缓存，避免长段落挤占 chrome.storage.local 配额。 */
+export const MAX_CACHEABLE_TEXT_LENGTH = 2000;
+
+export const MIN_SYNC_INTERVAL_MIN = 1;
+
+export const MAX_SYNC_INTERVAL_MIN = 1440;
+
+export const SYNC_ALARM_NAME = 'snow-sync';
+
+export const MENU_IDS = {
+  translateSelection: 'snow-translate-selection',
+  saveSelection: 'snow-save-selection',
+  translatePage: 'snow-translate-page',
+} as const;
+
+export const SERVER_REQUEST_TIMEOUT_MS = 15000;
+
+/** 默认服务器地址是占位地址，扩展会把它展示给用户，但不会偷偷替换。 */
+export const DEFAULT_SERVER_URL = DEFAULT_SETTINGS.serverUrl;
+
+/**
+ * 规范化服务器地址：去掉首尾空白与末尾斜杠。
+ * 空值或非字符串返回默认地址（保留用户显式填写的非法值由调用方校验）。
+ */
+export function normalizeServerUrl(value: unknown): string {
+  if (typeof value !== 'string') return DEFAULT_SETTINGS.serverUrl;
+  const trimmed = value.trim().replace(/\/+$/, '');
+  return trimmed || DEFAULT_SETTINGS.serverUrl;
+}
+
+/** 校验服务器地址是否为合法的 http(s) URL。 */
+export function isValidServerUrl(value: string): boolean {
+  try {
+    const url = new URL(value);
+    return url.protocol === 'http:' || url.protocol === 'https:';
+  } catch {
+    return false;
+  }
+}

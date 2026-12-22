@@ -1,0 +1,357 @@
+/*
+ * 雪英语 content.css
+ *
+ * 同一份样式会被注入两处：
+ * 1. manifest 注入页面（light DOM）：.snow-trans-* 规则用于整页译文节点；
+ * 2. content.ts 内联进 Shadow DOM：.snow-trigger / .snow-card 等 UI 规则用于悬浮按钮与译文卡片。
+ *    UI 元素全部位于 Shadow DOM，页面样式无法影响它们；而页面上不存在同名 snow-* 元素，
+ *    因此 manifest 注入的 UI 规则不会污染页面。
+ */
+
+:host {
+  all: initial;
+  position: fixed !important;
+  inset: 0 !important;
+  width: 100vw !important;
+  height: 100vh !important;
+  z-index: 2147483647 !important;
+  pointer-events: none !important;
+  display: block !important;
+  color-scheme: light dark;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB",
+    "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
+  font-size: 14px;
+  line-height: 1.5;
+  text-align: left;
+  --snow-bg: #ffffff;
+  --snow-bg-soft: #f3f6fb;
+  --snow-text: #111827;
+  --snow-muted: #6b7280;
+  --snow-border: rgba(17, 24, 39, 0.12);
+  --snow-accent: #2563eb;
+  --snow-accent-strong: #1d4ed8;
+  --snow-accent-soft: #dbeafe;
+  --snow-danger: #dc2626;
+  --snow-shadow: 0 16px 40px rgba(15, 23, 42, 0.22), 0 2px 8px rgba(15, 23, 42, 0.08);
+  --snow-btn-bg: #f3f4f6;
+  --snow-btn-bg-hover: #e5e7eb;
+}
+
+@media (prefers-color-scheme: dark) {
+  :host {
+    --snow-bg: #1f2937;
+    --snow-bg-soft: #111827;
+    --snow-text: #f3f4f6;
+    --snow-muted: #9ca3af;
+    --snow-border: rgba(255, 255, 255, 0.14);
+    --snow-accent: #3b82f6;
+    --snow-accent-strong: #2563eb;
+    --snow-accent-soft: #1e3a8a;
+    --snow-danger: #f87171;
+    --snow-shadow: 0 16px 40px rgba(0, 0, 0, 0.5), 0 2px 8px rgba(0, 0, 0, 0.35);
+    --snow-btn-bg: #374151;
+    --snow-btn-bg-hover: #4b5563;
+  }
+}
+
+/* 深色页面（根据选区背景检测，不依赖系统主题） */
+.snow-card.snow-dark {
+  --snow-bg: #1f2937;
+  --snow-bg-soft: #111827;
+  --snow-text: #f3f4f6;
+  --snow-muted: #9ca3af;
+  --snow-border: rgba(255, 255, 255, 0.14);
+  --snow-accent: #3b82f6;
+  --snow-accent-strong: #2563eb;
+  --snow-accent-soft: #1e3a8a;
+  --snow-danger: #f87171;
+  --snow-shadow: 0 16px 40px rgba(0, 0, 0, 0.5), 0 2px 8px rgba(0, 0, 0, 0.35);
+  --snow-btn-bg: #374151;
+  --snow-btn-bg-hover: #4b5563;
+}
+
+.snow-trigger[hidden],
+.snow-card[hidden],
+.snow-toast[hidden],
+.snow-status[hidden],
+.snow-source[hidden] {
+  display: none !important;
+}
+
+/* 悬浮按钮 */
+.snow-trigger {
+  position: absolute;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  margin: 0;
+  border: 2px solid rgba(255, 255, 255, 0.92);
+  border-radius: 50%;
+  background: var(--snow-accent);
+  color: #ffffff;
+  font-family: inherit;
+  font-size: 14px;
+  font-weight: 700;
+  line-height: 1;
+  cursor: pointer;
+  pointer-events: auto;
+  user-select: none;
+  box-shadow: 0 6px 18px rgba(37, 99, 235, 0.45), 0 1px 4px rgba(15, 23, 42, 0.3);
+  transition: transform 0.12s ease, background 0.12s ease;
+  -webkit-font-smoothing: antialiased;
+}
+
+.snow-trigger:hover {
+  background: var(--snow-accent-strong);
+  transform: scale(1.06);
+}
+
+.snow-trigger:active {
+  transform: scale(0.96);
+}
+
+.snow-trigger:focus-visible {
+  outline: 2px solid #ffffff;
+  outline-offset: 2px;
+}
+
+/* 译文卡片 */
+.snow-card {
+  position: absolute;
+  box-sizing: border-box;
+  width: 340px;
+  max-width: calc(100vw - 16px);
+  padding: 14px;
+  border: 1px solid var(--snow-border);
+  border-radius: 14px;
+  background: var(--snow-bg);
+  color: var(--snow-text);
+  box-shadow: var(--snow-shadow);
+  pointer-events: auto;
+  text-align: left;
+  animation: snow-card-in 0.14s ease-out;
+}
+
+@keyframes snow-card-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.snow-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.snow-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.snow-dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--snow-accent);
+  box-shadow: 0 0 0 3px var(--snow-accent-soft);
+}
+
+.snow-brand-name {
+  flex: none;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  color: var(--snow-text);
+}
+
+.snow-meta {
+  overflow: hidden;
+  color: var(--snow-muted);
+  font-size: 11px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.snow-icon-btn {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--snow-muted);
+  font-family: inherit;
+  font-size: 18px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.snow-icon-btn:hover {
+  background: var(--snow-btn-bg);
+  color: var(--snow-text);
+}
+
+.snow-source {
+  max-height: 92px;
+  overflow: auto;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--snow-bg-soft);
+  color: var(--snow-muted);
+  font-size: 12.5px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.snow-result {
+  margin-top: 10px;
+  min-height: 22px;
+  max-height: 220px;
+  overflow: auto;
+  color: var(--snow-text);
+  font-size: 16px;
+  font-weight: 500;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.snow-result.snow-error {
+  color: var(--snow-danger);
+  font-size: 13px;
+  font-weight: 400;
+}
+
+.snow-status {
+  margin-top: 8px;
+  color: var(--snow-muted);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.snow-status.snow-status-error {
+  color: var(--snow-danger);
+}
+
+.snow-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.snow-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 6px 12px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  font-family: inherit;
+  font-size: 12.5px;
+  font-weight: 500;
+  line-height: 1.4;
+  cursor: pointer;
+  transition: background 0.12s ease, border-color 0.12s ease, opacity 0.12s ease;
+}
+
+.snow-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.snow-btn-ghost {
+  border-color: var(--snow-border);
+  background: var(--snow-btn-bg);
+  color: var(--snow-text);
+}
+
+.snow-btn-ghost:hover:not(:disabled) {
+  background: var(--snow-btn-bg-hover);
+}
+
+.snow-btn-primary {
+  margin-left: auto;
+  background: var(--snow-accent);
+  color: #ffffff;
+}
+
+.snow-btn-primary:hover:not(:disabled) {
+  background: var(--snow-accent-strong);
+}
+
+.snow-toast {
+  position: absolute;
+  left: 50%;
+  bottom: 28px;
+  max-width: min(80vw, 360px);
+  padding: 8px 14px;
+  border-radius: 999px;
+  background: rgba(17, 24, 39, 0.94);
+  color: #ffffff;
+  font-size: 13px;
+  line-height: 1.45;
+  text-align: center;
+  pointer-events: none;
+  transform: translateX(-50%);
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.3);
+}
+
+/* ------------------------------------------------------------------------- */
+/* 整页双语译文节点（light DOM）                                              */
+/* ------------------------------------------------------------------------- */
+
+.snow-trans-block {
+  display: block !important;
+  margin: 4px 0 10px !important;
+  padding: 6px 10px !important;
+  border-left: 3px solid #60a5fa !important;
+  border-radius: 4px !important;
+  background: rgba(96, 165, 250, 0.12) !important;
+  color: inherit !important;
+  font-size: 0.94em !important;
+  font-weight: 400 !important;
+  line-height: 1.6 !important;
+  text-align: left !important;
+  white-space: pre-wrap !important;
+  overflow-wrap: anywhere !important;
+}
+
+.snow-trans-inline {
+  margin-left: 0.35em !important;
+  color: #2563eb !important;
+  font-size: 0.94em !important;
+  font-weight: 400 !important;
+  opacity: 0.95;
+  overflow-wrap: anywhere !important;
+}
+
+@media (prefers-color-scheme: dark) {
+  .snow-trans-block {
+    border-left-color: #3b82f6 !important;
+    background: rgba(59, 130, 246, 0.18) !important;
+  }
+
+  .snow-trans-inline {
+    color: #93c5fd !important;
+  }
+}

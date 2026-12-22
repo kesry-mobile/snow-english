@@ -1,0 +1,22 @@
+{
+  "name": "snow-english-extension",
+  "version": "0.1.0",
+  "private": true,
+  "description": "雪英语 Chrome 扩展：免费划词翻译、整页双语对照翻译与生词本同步。",
+  "type": "module",
+  "license": "MIT",
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "icons": "node scripts/gen-icons.mjs"
+  },
+  "devDependencies": {
+    "@types/chrome": "^0.3.10",
+    "@types/node": "^24.19.5",
+    "esbuild": "^0.28.2",
+    "typescript": "~5.9.3",
+    "vitest": "^4.1.12"
+  }
+}

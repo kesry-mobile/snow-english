@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>雪英语</title>
+    <link rel="stylesheet" href="popup.css" />
+  </head>
+  <body>
+    <main class="app">
+      <header class="app-header">
+        <div class="brand">
+          <img class="brand-icon" src="icons/icon32.png" alt="" width="32" height="32" />
+          <div class="brand-text">
+            <h1>雪英语</h1>
+            <p>划词翻译 · 生词本</p>
+          </div>
+        </div>
+        <button id="open-options" class="icon-button" type="button" title="打开设置" aria-label="打开设置">
+          <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+            <path
+              fill="currentColor"
+              d="M19.14 12.94a7.6 7.6 0 0 0 .05-.94 7.6 7.6 0 0 0-.05-.94l2.03-1.58a.5.5 0 0 0 .12-.64l-1.92-3.32a.5.5 0 0 0-.6-.22l-2.39.96a7.1 7.1 0 0 0-1.63-.94l-.36-2.54a.5.5 0 0 0-.5-.42h-3.84a.5.5 0 0 0-.5.42l-.36 2.54c-.58.23-1.13.55-1.63.94l-2.39-.96a.5.5 0 0 0-.6.22L2.65 8.84a.5.5 0 0 0 .12.64l2.03 1.58c-.03.31-.05.62-.05.94s.02.63.05.94l-2.03 1.58a.5.5 0 0 0-.12.64l1.92 3.32c.13.23.4.32.65.22l2.39-.96c.5.39 1.05.71 1.63.94l.36 2.54c.04.24.25.42.5.42h3.84c.25 0 .46-.18.5-.42l.36-2.54c.58-.23 1.13-.55 1.63-.94l2.39.96c.25.1.52 0 .65-.22l1.92-3.32a.5.5 0 0 0-.12-.64l-2.03-1.58ZM12 15.5A3.5 3.5 0 1 1 12 8.5a3.5 3.5 0 0 1 0 7Z"
+            />
+          </svg>
+        </button>
+      </header>
+
+      <section class="panel" aria-labelledby="account-title">
+        <div class="panel-head">
+          <h2 id="account-title">账号与同步</h2>
+          <span id="connection-pill" class="pill pill-muted">检测中…</span>
+        </div>
+        <p id="login-status" class="status-line">未登录</p>
+        <p class="meta-line">服务器：<span id="server-url" class="mono">-</span></p>
+        <div class="stats">
+          <div class="stat">
+            <span id="pending-count" class="stat-value">0</span>
+            <span class="stat-label">待同步</span>
+          </div>
+          <div class="stat stat-wide">
+            <span id="last-sync" class="stat-value stat-small">—</span>
+            <span class="stat-label">最近同步</span>
+          </div>
+        </div>
+        <div class="button-row">
+          <button id="sync-now" class="button button-primary" type="button">立即同步</button>
+          <button id="go-login" class="button" type="button">登录 / 注册</button>
+        </div>
+        <p id="sync-message" class="message" role="status" hidden></p>
+      </section>
+
+      <section class="panel" aria-labelledby="quick-title">
+        <h2 id="quick-title">快速翻译</h2>
+        <textarea
+          id="quick-input"
+          class="textarea"
+          rows="3"
+          maxlength="2000"
+          placeholder="输入或粘贴要翻译的文本（Ctrl + Enter 翻译）…"
+          spellcheck="false"
+        ></textarea>
+        <div class="button-row">
+          <button id="quick-translate" class="button button-primary" type="button">翻译</button>
+          <button id="quick-save" class="button" type="button" disabled>加入单词本</button>
+        </div>
+        <div id="quick-result" class="result-box" hidden></div>
+        <p id="quick-meta" class="meta-line" hidden></p>
+        <p id="quick-message" class="message" role="status" hidden></p>
+      </section>
+
+      <section class="panel" aria-labelledby="page-title">
+        <div class="panel-head">
+          <h2 id="page-title">整页双语翻译</h2>
+          <span id="page-pill" class="pill pill-muted">未翻译</span>
+        </div>
+        <p id="page-detail" class="meta-line">译文按设置显示在原文下方或行内</p>
+        <label class="switch">
+          <input id="page-toggle" type="checkbox" role="switch" aria-label="整页双语翻译开关" />
+          <span class="switch-track"><span class="switch-thumb"></span></span>
+          <span class="switch-text">启用整页双语翻译</span>
+        </label>
+        <div id="page-progress" class="progress" hidden>
+          <div id="page-progress-bar" class="progress-bar"></div>
+        </div>
+        <div class="button-row">
+          <button id="page-translate" class="button button-primary" type="button">翻译整页</button>
+          <button id="page-stop" class="button" type="button" disabled>停止</button>
+          <button id="page-restore" class="button" type="button" disabled>恢复原文</button>
+        </div>
+        <p id="page-message" class="message" role="status" hidden></p>
+      </section>
+
+      <footer class="app-footer">
+        <span>v<span id="version">0.1.0</span></span>
+        <span>免费翻译 · 无需 API Key</span>
+      </footer>
+    </main>
+    <script src="popup.js" defer></script>
+  </body>
+</html>

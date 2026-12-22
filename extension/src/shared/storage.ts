@@ -1,0 +1,213 @@
+import {
+  DEFAULT_SETTINGS,
+  MAX_QUEUE_SIZE,
+  MAX_SYNC_INTERVAL_MIN,
+  MIN_SYNC_INTERVAL_MIN,
+  PROVIDER_SETTINGS,
+  STORAGE_KEYS,
+  TARGET_LANGS,
+  isValidServerUrl,
+  normalizeServerUrl,
+} from './constants';
+import { createMemoryCache } from './translate';
+import type {
+  AuthState,
+  LastSync,
+  ProviderSetting,
+  QueueItem,
+  Settings,
+  TargetLang,
+  TranslateCache,
+} from './types';
+
+/**
+ * chrome.storage.local 封装。
+ *
+ * 所有 chrome API 都只在函数内部调用，不在模块加载时访问，
+ * 这样测试环境 import 本模块不会因为缺少 chrome 而崩溃。
+ * 队列与缓存的读改写通过 Promise 链串行化，避免并发丢失更新。
+ */
+
+async function readKey<T>(key: string): Promise<T | undefined> {
+  const stored = (await chrome.storage.local.get(key)) as Record<string, unknown>;
+  return stored[key] as T | undefined;
+}
+
+async function writeKey(key: string, value: unknown): Promise<void> {
+  await chrome.storage.local.set({ [key]: value });
+}
+
+// ---------------------------------------------------------------------------
+// settings
+// ---------------------------------------------------------------------------
+
+/** 把任意输入整理成合法 Settings，非法字段回退默认值。 */
+export function sanitizeSettings(raw: unknown): Settings {
+  const input = (raw && typeof raw === 'object' ? raw : {}) as Partial<Settings>;
+  const settings: Settings = { ...DEFAULT_SETTINGS };
+  if (typeof input.serverUrl === 'string' && input.serverUrl.trim()) {
+    const normalized = normalizeServerUrl(input.serverUrl);
+    if (isValidServerUrl(normalized)) settings.serverUrl = normalized;
+  }
+  if (typeof input.targetLang === 'string' && (TARGET_LANGS as readonly string[]).includes(input.targetLang)) {
+    settings.targetLang = input.targetLang as TargetLang;
+  }
+  if (typeof input.provider === 'string' && (PROVIDER_SETTINGS as readonly string[]).includes(input.provider)) {
+    settings.provider = input.provider as ProviderSetting;
+  }
+  if (input.bilingualStyle === 'below' || input.bilingualStyle === 'inline') {
+    settings.bilingualStyle = input.bilingualStyle;
+  }
+  if (typeof input.autoSaveWord === 'boolean') settings.autoSaveWord = input.autoSaveWord;
+  if (typeof input.selectionButton === 'boolean') settings.selectionButton = input.selectionButton;
+  if (typeof input.syncIntervalMin === 'number' && Number.isFinite(input.syncIntervalMin)) {
+    settings.syncIntervalMin = Math.min(
+      MAX_SYNC_INTERVAL_MIN,
+      Math.max(MIN_SYNC_INTERVAL_MIN, Math.round(input.syncIntervalMin)),
+    );
+  }
+  return settings;
+}
+
+export async function getSettings(): Promise<Settings> {
+  const stored = await readKey<unknown>(STORAGE_KEYS.settings);
+  return sanitizeSettings(stored);
+}
+
+export async function saveSettings(patch: Partial<Settings>): Promise<Settings> {
+  const current = await getSettings();
+  const next = sanitizeSettings({ ...current, ...patch });
+  await writeKey(STORAGE_KEYS.settings, next);
+  return next;
+}
+
+// ---------------------------------------------------------------------------
+// auth
+// ---------------------------------------------------------------------------
+
+export async function getAuth(): Promise<AuthState | null> {
+  const raw = await readKey<Partial<AuthState> | undefined>(STORAGE_KEYS.auth);
+  if (!raw || typeof raw.token !== 'string' || !raw.token) return null;
+  return {
+    token: raw.token,
+    username: typeof raw.username === 'string' ? raw.username : '',
+    userId: typeof raw.userId === 'number' ? raw.userId : 0,
+    loginAt: typeof raw.loginAt === 'string' ? raw.loginAt : '',
+  };
+}
+
+export async function setAuth(auth: AuthState): Promise<void> {
+  await writeKey(STORAGE_KEYS.auth, auth);
+}
+
+export async function clearAuth(): Promise<void> {
+  await chrome.storage.local.remove(STORAGE_KEYS.auth);
+}
+
+// ---------------------------------------------------------------------------
+// wordQueue
+// ---------------------------------------------------------------------------
+
+function isQueueItemLike(value: unknown): value is Partial<QueueItem> {
+  if (!value || typeof value !== 'object') return false;
+  const item = value as Partial<QueueItem>;
+  return typeof item.clientId === 'string' && typeof item.word === 'string';
+}
+
+export async function getQueue(): Promise<QueueItem[]> {
+  const raw = await readKey<unknown>(STORAGE_KEYS.wordQueue);
+  if (!Array.isArray(raw)) return [];
+  const items: QueueItem[] = [];
+  for (const entry of raw) {
+    if (!isQueueItemLike(entry)) continue;
+    items.push({
+      clientId: entry.clientId as string,
+      word: entry.word as string,
+      translation: typeof entry.translation === 'string' ? entry.translation : '',
+      source: 'extension',
+      capturedAt: typeof entry.capturedAt === 'string' ? entry.capturedAt : new Date(0).toISOString(),
+      ...(typeof entry.phonetic === 'string' && entry.phonetic ? { phonetic: entry.phonetic } : {}),
+      ...(typeof entry.context === 'string' && entry.context ? { context: entry.context } : {}),
+      ...(typeof entry.sourceUrl === 'string' && entry.sourceUrl ? { sourceUrl: entry.sourceUrl } : {}),
+    });
+  }
+  return items;
+}
+
+export async function setQueue(queue: readonly QueueItem[]): Promise<void> {
+  await writeKey(STORAGE_KEYS.wordQueue, queue.slice(-MAX_QUEUE_SIZE));
+}
+
+let queueLock: Promise<unknown> = Promise.resolve();
+
+/**
+ * 串行化的队列读改写。mutator 返回新队列与任意元信息。
+ * 队列超过上限时只保留最新的 MAX_QUEUE_SIZE 条。
+ */
+export async function updateQueue<T>(
+  mutator: (queue: QueueItem[]) => { queue: QueueItem[]; meta: T },
+): Promise<T> {
+  const run = queueLock.then(async () => {
+    const current = await getQueue();
+    const { queue, meta } = mutator(current);
+    await setQueue(queue);
+    return meta;
+  });
+  queueLock = run.catch(() => undefined);
+  return run;
+}
+
+// ---------------------------------------------------------------------------
+// translateCache
+// ---------------------------------------------------------------------------
+
+export async function getTranslateCache(): Promise<TranslateCache> {
+  const raw = await readKey<unknown>(STORAGE_KEYS.translateCache);
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  const cache: TranslateCache = {};
+  for (const [key, entry] of Object.entries(raw as Record<string, unknown>)) {
+    if (!entry || typeof entry !== 'object') continue;
+    const { t, ts } = entry as { t?: unknown; ts?: unknown };
+    if (typeof t === 'string' && typeof ts === 'number' && Number.isFinite(ts)) {
+      cache[key] = { t, ts };
+    }
+  }
+  return cache;
+}
+
+export async function setTranslateCache(cache: TranslateCache): Promise<void> {
+  await writeKey(STORAGE_KEYS.translateCache, cache);
+}
+
+let cacheLock: Promise<unknown> = Promise.resolve();
+
+/** 把单条译文合并进缓存（重新读取 + 裁剪，避免并发覆盖）。 */
+export async function mergeTranslateCacheEntry(key: string, value: string): Promise<void> {
+  const run = cacheLock.then(async () => {
+    const cache = await getTranslateCache();
+    const accessor = createMemoryCache(cache);
+    accessor.set(key, value);
+    await setTranslateCache(accessor.snapshot());
+  });
+  cacheLock = run.catch(() => undefined);
+  await run;
+}
+
+// ---------------------------------------------------------------------------
+// lastSync
+// ---------------------------------------------------------------------------
+
+export async function getLastSync(): Promise<LastSync | null> {
+  const raw = await readKey<Partial<LastSync> | undefined>(STORAGE_KEYS.lastSync);
+  if (!raw || typeof raw.at !== 'string') return null;
+  return {
+    at: raw.at,
+    ok: Boolean(raw.ok),
+    ...(typeof raw.error === 'string' ? { error: raw.error } : {}),
+    ...(typeof raw.synced === 'number' ? { synced: raw.synced } : {}),
+  };
+}
+
+export async function setLastSync(lastSync: LastSync): Promise<void> {
+  await writeKey(STORAGE_KEYS.lastSync, lastSync);
+}

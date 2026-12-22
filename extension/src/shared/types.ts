@@ -1,0 +1,280 @@
+/**
+ * 雪英语扩展 —— 共享类型定义。
+ *
+ * 这里只放类型与少量无副作用的错误类，不引用 chrome / DOM API，
+ * 以便 content script、service worker、popup、options 与单元测试共用。
+ */
+
+export type ProviderId = 'bing' | 'youdao' | 'mymemory' | 'chrome';
+
+/** 设置里的翻译源：auto 表示按顺序回退。 */
+export type ProviderSetting = 'auto' | ProviderId;
+
+export type TargetLang = 'zh-Hans' | 'zh-Hant' | 'en' | 'ja' | 'ko';
+
+export type BilingualStyle = 'below' | 'inline';
+
+/** 可注入的 fetch 签名（测试里用 mock 替换）。 */
+export type FetchLike = (input: string, init?: RequestInit) => Promise<Response>;
+
+export type PageTranslateState = 'idle' | 'translating' | 'translated' | 'stopped';
+
+export interface Settings {
+  /** 服务端根地址，例如 https://api.snow-english.example（不含 /api/v1）。 */
+  serverUrl: string;
+  targetLang: TargetLang;
+  provider: ProviderSetting;
+  bilingualStyle: BilingualStyle;
+  autoSaveWord: boolean;
+  syncIntervalMin: number;
+  selectionButton: boolean;
+}
+
+export interface AuthState {
+  token: string;
+  username: string;
+  userId: number;
+  loginAt: string;
+}
+
+export interface QueueItem {
+  clientId: string;
+  word: string;
+  translation: string;
+  phonetic?: string;
+  context?: string;
+  sourceUrl?: string;
+  source: 'extension';
+  capturedAt: string;
+}
+
+export interface SaveWordInput {
+  word: string;
+  translation: string;
+  context?: string;
+  sourceUrl?: string;
+  phonetic?: string;
+}
+
+export interface TranslateCacheEntry {
+  t: string;
+  ts: number;
+}
+
+export type TranslateCache = Record<string, TranslateCacheEntry>;
+
+export interface LastSync {
+  at: string;
+  ok: boolean;
+  error?: string;
+  synced?: number;
+}
+
+export interface ApiErrorShape {
+  code: string;
+  message: string;
+}
+
+/** 统一响应：{ ok: true, data } | { ok: false, error: { code, message } } */
+export type Result<T> = { ok: true; data: T } | { ok: false; error: ApiErrorShape };
+
+/** 翻译源返回的结构化错误（由 translate.ts 汇总为 ALL_PROVIDERS_FAILED）。 */
+export class ProviderError extends Error {
+  readonly code: string;
+  readonly provider?: ProviderId;
+  readonly attempts?: string[];
+
+  constructor(code: string, message: string, options: { provider?: ProviderId; attempts?: string[] } = {}) {
+    super(message);
+    this.name = 'ProviderError';
+    this.code = code;
+    this.provider = options.provider;
+    this.attempts = options.attempts;
+  }
+}
+
+export function isProviderError(value: unknown): value is ProviderError {
+  return value instanceof ProviderError;
+}
+
+// ---------------------------------------------------------------------------
+// 服务端 API 数据结构
+// ---------------------------------------------------------------------------
+
+export interface UserInfo {
+  id: number;
+  username: string;
+  displayName?: string;
+  dailyGoal?: number;
+  createdAt?: string;
+}
+
+export interface AuthResponse {
+  token: string;
+  user: UserInfo;
+}
+
+export interface SyncResponseItem {
+  clientId: string;
+  id: number;
+  status: string;
+}
+
+export interface SyncResponse {
+  accepted: number;
+  duplicates: number;
+  items: SyncResponseItem[];
+}
+
+export interface HealthResponse {
+  status: string;
+  version?: string;
+  time?: string;
+}
+
+// ---------------------------------------------------------------------------
+// 扩展内部消息数据
+// ---------------------------------------------------------------------------
+
+export interface TranslateResponseData {
+  text: string;
+  /** 实际使用的翻译源；命中缓存时为 null。 */
+  provider: ProviderId | null;
+  /** 请求指定的翻译源（auto 或具体 id）。 */
+  requested: ProviderSetting;
+  cached: boolean;
+  to: string;
+  from: string;
+}
+
+export interface StatusData {
+  loggedIn: boolean;
+  username: string | null;
+  serverUrl: string;
+  pending: number;
+  lastSync: LastSync | null;
+  settings: Settings;
+}
+
+export interface SaveWordResult {
+  /** 是否新增到队列（重复时为 false）。 */
+  added: boolean;
+  duplicate: boolean;
+  pending: number;
+  synced: boolean;
+  loginRequired: boolean;
+  /** 队列超过上限时被丢弃的最旧条目数。 */
+  dropped: number;
+}
+
+export interface SyncNowResult {
+  synced: number;
+  pending: number;
+  loginRequired?: boolean;
+}
+
+export interface LoginResult {
+  loggedIn: true;
+  username: string;
+  userId: number;
+  serverUrl: string;
+  warning?: string;
+}
+
+export interface TestServerResult {
+  status: string;
+  version?: string;
+  time?: string;
+}
+
+export interface PageState {
+  state: PageTranslateState;
+  done: number;
+  total: number;
+  failed: number;
+  style: BilingualStyle;
+  translatedCount: number;
+}
+
+export interface PageProgress {
+  type: 'pageProgress';
+  /** 由 background 根据 sender.tab 补充；content 直接广播时没有该字段。 */
+  tabId?: number;
+  state: PageTranslateState;
+  done: number;
+  total: number;
+  failed: number;
+  style?: BilingualStyle;
+  translatedCount?: number;
+}
+
+export interface TranslateSelectionPayload {
+  started: boolean;
+}
+
+export interface TranslateWithChromePayload {
+  text: string;
+}
+
+export interface TranslatePagePayload {
+  started: boolean;
+  reason?: string;
+  state: PageState;
+}
+
+// ---------------------------------------------------------------------------
+// 消息协议（content / popup / options ↔ background）
+// ---------------------------------------------------------------------------
+
+export type Message =
+  | { type: 'translate'; text: string; from?: string; to?: string; provider?: ProviderSetting }
+  | { type: 'translatePage'; tabId?: number; force?: boolean }
+  | { type: 'pageState'; tabId?: number }
+  | { type: 'stopPage'; tabId?: number }
+  | { type: 'restorePage'; tabId?: number }
+  | {
+      type: 'saveWord';
+      word: string;
+      translation: string;
+      context?: string;
+      sourceUrl?: string;
+      phonetic?: string;
+    }
+  | { type: 'syncNow' }
+  | { type: 'getStatus' }
+  | { type: 'login'; username: string; password: string; serverUrl: string }
+  | { type: 'register'; username: string; password: string; serverUrl: string }
+  | { type: 'logout' }
+  | { type: 'testServer'; serverUrl?: string }
+  | { type: 'getSettings' }
+  | { type: 'saveSettings'; settings: Partial<Settings> }
+  // background → content script
+  | { type: 'translateWithChrome'; text: string; from?: string; to?: string }
+  | { type: 'translateSelection'; text: string; fromMenu?: boolean }
+  | { type: 'showToast'; message: string }
+  // content script → background（由 background 补充 tabId 后再广播给 popup）
+  | PageProgress;
+
+/** 由 background 处理的消息类型。 */
+const BACKGROUND_MESSAGE_TYPES: ReadonlySet<string> = new Set([
+  'translate',
+  'translatePage',
+  'pageState',
+  'stopPage',
+  'restorePage',
+  'saveWord',
+  'syncNow',
+  'getStatus',
+  'login',
+  'register',
+  'logout',
+  'testServer',
+  'getSettings',
+  'saveSettings',
+]);
+
+export function isBackgroundMessage(message: unknown): message is Message {
+  if (!message || typeof message !== 'object') return false;
+  const type = (message as { type?: unknown }).type;
+  return typeof type === 'string' && BACKGROUND_MESSAGE_TYPES.has(type);
+}

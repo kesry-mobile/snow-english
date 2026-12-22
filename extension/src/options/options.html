@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>雪英语 · 设置</title>
+    <link rel="stylesheet" href="options.css" />
+  </head>
+  <body>
+    <main class="page">
+      <header class="page-header">
+        <img class="page-logo" src="icons/icon48.png" alt="" width="48" height="48" />
+        <div>
+          <h1>雪英语 · 设置</h1>
+          <p>划词翻译、整页双语对照与生词本同步</p>
+        </div>
+      </header>
+
+      <section id="account" class="panel" aria-labelledby="account-title">
+        <div class="panel-head">
+          <h2 id="account-title">服务器与账号</h2>
+          <span id="account-pill" class="pill pill-muted">未登录</span>
+        </div>
+        <p id="account-status" class="account-status">未登录。登录后，收藏的单词会自动同步到你的雪英语账号。</p>
+
+        <div class="field">
+          <label for="server-url">服务器地址</label>
+          <input
+            id="server-url"
+            type="url"
+            placeholder="https://api.snow-english.example"
+            autocomplete="off"
+            spellcheck="false"
+          />
+          <p class="hint">填写服务端根地址（不要带 /api/v1）。扩展只会与你填写的服务器通信；默认值是占位地址，请改成你自己的服务端地址。</p>
+        </div>
+
+        <div class="grid grid-2">
+          <div class="field">
+            <label for="username">用户名</label>
+            <input id="username" type="text" placeholder="3–32 位字母、数字或下划线" autocomplete="username" />
+          </div>
+          <div class="field">
+            <label for="password">密码</label>
+            <input id="password" type="password" placeholder="8–128 位" autocomplete="current-password" />
+          </div>
+        </div>
+
+        <div class="button-row">
+          <button id="login-btn" class="button button-primary" type="button">登录</button>
+          <button id="register-btn" class="button" type="button">注册</button>
+          <button id="test-server-btn" class="button" type="button">测试连接</button>
+          <button id="logout-btn" class="button button-danger" type="button" hidden>退出登录</button>
+        </div>
+
+        <p id="auth-message" class="message" role="status" hidden></p>
+        <p id="connection-message" class="message" role="status" hidden></p>
+
+        <div class="sync-info">
+          <span>待同步：<strong id="pending-count">0</strong> 条</span>
+          <span>最近同步：<strong id="last-sync">—</strong></span>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="settings-title">
+        <h2 id="settings-title">翻译设置</h2>
+
+        <div class="grid grid-2">
+          <div class="field">
+            <label for="target-lang">目标语言</label>
+            <select id="target-lang"></select>
+          </div>
+          <div class="field">
+            <label for="provider">翻译源</label>
+            <select id="provider"></select>
+            <p class="hint">自动模式按 必应 → 有道 → MyMemory → Chrome 内置 的顺序回退。</p>
+          </div>
+          <div class="field">
+            <label for="bilingual-style">整页双语样式</label>
+            <select id="bilingual-style">
+              <option value="below">段落下方（below）</option>
+              <option value="inline">行内追加（inline）</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="sync-interval">同步间隔（分钟）</label>
+            <input id="sync-interval" type="number" min="1" max="1440" step="1" />
+            <p class="hint">范围 1–1440 分钟，默认 5 分钟。</p>
+          </div>
+        </div>
+
+        <div class="toggles">
+          <label class="toggle">
+            <input id="auto-save" type="checkbox" />
+            <span>
+              <strong>自动保存单个单词</strong>
+              <small>划词翻译单个英文单词时自动加入单词本</small>
+            </span>
+          </label>
+          <label class="toggle">
+            <input id="selection-button" type="checkbox" />
+            <span>
+              <strong>划词后显示悬浮按钮</strong>
+              <small>关闭后仍可通过右键菜单翻译选中文本</small>
+            </span>
+          </label>
+        </div>
+
+        <div class="button-row">
+          <button id="save-settings-btn" class="button button-primary" type="button">保存设置</button>
+          <button id="reset-settings-btn" class="button" type="button">恢复默认</button>
+        </div>
+        <p id="settings-message" class="message" role="status" hidden></p>
+      </section>
+
+      <section class="panel" aria-labelledby="about-title">
+        <h2 id="about-title">关于</h2>
+        <p class="about-text">
+          雪英语扩展 <span id="version">0.1.0</span>。翻译请求直接发往所选翻译源（免费接口，无需 API Key）；
+          扩展仅保存你主动收藏的单词与上下文，不收集浏览历史，不上传页面内容。
+        </p>
+      </section>
+    </main>
+    <script src="options.js" defer></script>
+  </body>
+</html>

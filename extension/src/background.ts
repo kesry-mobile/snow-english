@@ -1,0 +1,666 @@
+import * as api from './shared/api';
+import { ApiError } from './shared/api';
+import {
+  MAX_CACHEABLE_TEXT_LENGTH,
+  MAX_SYNC_INTERVAL_MIN,
+  MENU_IDS,
+  MIN_SYNC_INTERVAL_MIN,
+  SYNC_ALARM_NAME,
+  SYNC_BATCH_SIZE,
+  isValidServerUrl,
+  normalizeServerUrl,
+} from './shared/constants';
+import { bingProvider } from './shared/providers/bing';
+import { mymemoryProvider } from './shared/providers/mymemory';
+import { youdaoProvider } from './shared/providers/youdao';
+import { createQueueItem, enqueueWord, removeByClientIds, takeBatch } from './shared/queue';
+import * as store from './shared/storage';
+import { createMemoryCache, translateText } from './shared/translate';
+import type { ProviderFn } from './shared/translate';
+import { ProviderError, isBackgroundMessage } from './shared/types';
+import type {
+  LoginResult,
+  Message,
+  PageProgress,
+  PageState,
+  ProviderId,
+  ProviderSetting,
+  Result,
+  SaveWordInput,
+  SaveWordResult,
+  Settings,
+  StatusData,
+  SyncNowResult,
+  TestServerResult,
+  TranslatePagePayload,
+  TranslateResponseData,
+  TranslateSelectionPayload,
+  TranslateWithChromePayload,
+} from './shared/types';
+
+/**
+ * 雪英语扩展 Service Worker。
+ *
+ * 职责：
+ * - 翻译源调度（必应 → 有道 → MyMemory → Chrome 内置）与缓存；
+ * - 单词队列入队、批量同步（≤100 条/批）、401 保留队列；
+ * - 登录/注册/退出、服务器健康检查、设置读写；
+ * - 右键菜单、chrome.alarms 定时同步；
+ * - 把消息转发给 content script（必要时先注入 content.js）。
+ *
+ * 注意：Service Worker 中没有 DOM，不要使用 window/document。
+ */
+
+// ---------------------------------------------------------------------------
+// 通用工具
+// ---------------------------------------------------------------------------
+
+function ok<T>(data: T): Result<T> {
+  return { ok: true, data };
+}
+
+function fail(code: string, message: string): Result<never> {
+  return { ok: false, error: { code, message } };
+}
+
+function nowIso(): string {
+  return new Date().toISOString();
+}
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+function isResult<T>(value: unknown): value is Result<T> {
+  return Boolean(value && typeof value === 'object' && typeof (value as { ok?: unknown }).ok === 'boolean');
+}
+
+/** 向扩展页面（popup/options）广播消息；没有接收方时静默忽略。 */
+function broadcast(message: Message): void {
+  try {
+    const result = chrome.runtime.sendMessage(message) as unknown;
+    if (result && typeof (result as Promise<unknown>).catch === 'function') {
+      void (result as Promise<unknown>).catch(() => undefined);
+    }
+  } catch {
+    // popup 未打开时没有接收方，忽略即可。
+  }
+}
+
+// ---------------------------------------------------------------------------
+// content script 桥接
+// ---------------------------------------------------------------------------
+
+function isNoReceiverError(error: unknown): boolean {
+  return /Receiving end does not exist|Could not establish connection/i.test(errorMessage(error));
+}
+
+async function resolveTabId(tabId?: number): Promise<number | null> {
+  if (typeof tabId === 'number' && Number.isFinite(tabId)) return tabId;
+  try {
+    const tabs = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
+    return tabs[0]?.id ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * 向指定 tab 的 content script 发消息；若 content script 尚未注入（例如扩展安装前
+ * 已打开的页面），自动注入 content.js 后重试一次。
+ */
+async function sendToContent<T>(tabId: number, message: Message): Promise<Result<T>> {
+  try {
+    const response = (await chrome.tabs.sendMessage(tabId, message)) as Result<T> | undefined;
+    if (isResult<T>(response)) return response;
+    return fail('NO_RESPONSE', '页面没有响应');
+  } catch (error) {
+    if (!isNoReceiverError(error)) {
+      return fail('PAGE_UNAVAILABLE', `当前页面无法使用扩展：${errorMessage(error)}`);
+    }
+    try {
+      await chrome.scripting.executeScript({ target: { tabId }, files: ['content.js'] });
+    } catch (injectError) {
+      return fail('PAGE_UNAVAILABLE', `当前页面不支持扩展：${errorMessage(injectError)}`);
+    }
+    try {
+      // 样式用于整页译文节点；注入失败不影响 content.js 已提供的 Shadow DOM UI。
+      await chrome.scripting.insertCSS({ target: { tabId }, files: ['content.css'] });
+    } catch {
+      // 忽略样式注入失败
+    }
+    try {
+      const retry = (await chrome.tabs.sendMessage(tabId, message)) as Result<T> | undefined;
+      if (isResult<T>(retry)) return retry;
+      return fail('NO_RESPONSE', '页面没有响应');
+    } catch (retryError) {
+      return fail('PAGE_UNAVAILABLE', `当前页面无法使用扩展：${errorMessage(retryError)}`);
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------
+// 翻译
+// ---------------------------------------------------------------------------
+
+function createProviders(tabId: number | null): Partial<Record<ProviderId, ProviderFn>> {
+  return {
+    bing: bingProvider(),
+    youdao: youdaoProvider(),
+    mymemory: mymemoryProvider(),
+    chrome: async (req) => {
+      if (tabId === null) {
+        throw new ProviderError('PROVIDER_UNAVAILABLE', '没有可用的网页上下文，无法使用 Chrome 内置翻译', {
+          provider: 'chrome',
+        });
+      }
+      const result = await sendToContent<TranslateWithChromePayload>(tabId, {
+        type: 'translateWithChrome',
+        text: req.text,
+        from: req.from,
+        to: req.to,
+      });
+      if (!result.ok) {
+        throw new ProviderError(result.error.code || 'PROVIDER_UNAVAILABLE', result.error.message, {
+          provider: 'chrome',
+        });
+      }
+      return result.data.text;
+    },
+  };
+}
+
+async function handleTranslate(
+  input: { text: string; from?: string; to?: string; provider?: ProviderSetting },
+  tabId: number | null,
+): Promise<Result<TranslateResponseData>> {
+  const settings = await store.getSettings();
+  const text = typeof input.text === 'string' ? input.text : '';
+  if (!text.trim()) return fail('EMPTY_TEXT', '没有可翻译的文本');
+
+  const to = input.to ?? settings.targetLang;
+  const requested: ProviderSetting = input.provider ?? settings.provider;
+  const from = input.from ?? 'auto';
+
+  const accessor = createMemoryCache(await store.getTranslateCache());
+  try {
+    const result = await translateText(
+      { text, from, to, provider: requested },
+      { providers: createProviders(tabId), cache: accessor },
+    );
+    // 与 translate.ts 的缓存策略保持一致：过长文本/译文不写入缓存，避免挤占存储配额。
+    if (
+      !result.cached &&
+      text.trim().length <= MAX_CACHEABLE_TEXT_LENGTH &&
+      result.text.length <= MAX_CACHEABLE_TEXT_LENGTH
+    ) {
+      try {
+        await store.mergeTranslateCacheEntry(result.key, result.text);
+      } catch (cacheError) {
+        // 缓存写入失败（例如存储配额不足）不应影响翻译结果返回。
+        console.warn('[雪英语] 写入翻译缓存失败', cacheError);
+      }
+    }
+    return ok({
+      text: result.text,
+      provider: result.provider,
+      requested: result.requested,
+      cached: result.cached,
+      to: result.to,
+      from: result.from,
+    });
+  } catch (error) {
+    if (error instanceof ProviderError) return fail(error.code, error.message);
+    return fail('TRANSLATE_FAILED', `翻译失败：${errorMessage(error)}`);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// 单词队列与同步
+// ---------------------------------------------------------------------------
+
+async function handleSaveWord(input: SaveWordInput, fallbackSourceUrl?: string): Promise<Result<SaveWordResult>> {
+  const word = (input.word ?? '').trim().slice(0, 200);
+  if (!word) return fail('INVALID_WORD', '单词不能为空');
+
+  const item = createQueueItem({
+    word,
+    translation: (input.translation ?? '').trim().slice(0, 2000),
+    context: input.context?.trim().slice(0, 1000),
+    sourceUrl: (input.sourceUrl ?? fallbackSourceUrl ?? '').trim() || undefined,
+    phonetic: input.phonetic?.trim().slice(0, 100),
+  });
+
+  const meta = await store.updateQueue((queue) => {
+    const result = enqueueWord(queue, item);
+    return {
+      queue: result.queue,
+      meta: { added: result.added, duplicate: result.duplicate, dropped: result.dropped },
+    };
+  });
+
+  const auth = await store.getAuth();
+  let synced = false;
+  let loginRequired = false;
+  if (auth?.token) {
+    const sync = await syncNowInternal();
+    if (sync.ok) {
+      const remaining = await store.getQueue();
+      synced = !remaining.some((entry) => entry.clientId === item.clientId);
+    } else if (sync.error.code === 'NEED_LOGIN') {
+      loginRequired = true;
+    }
+  } else {
+    loginRequired = true;
+  }
+
+  const pending = (await store.getQueue()).length;
+  return ok({
+    added: meta.added,
+    duplicate: meta.duplicate,
+    pending,
+    synced,
+    loginRequired,
+    dropped: meta.dropped,
+  });
+}
+
+/**
+ * 立即同步队列：
+ * 1. 无 token → NEED_LOGIN（保留队列）；
+ * 2. 每次取队首 ≤100 条 POST {serverUrl}/api/v1/wordbook/sync；
+ * 3. 200 按返回 items 的 clientId 出队，循环直到队列清空或服务端未全部确认；
+ * 4. 401 → NEED_LOGIN 并保留队列；其他错误保留队列并记录 lastSync。
+ */
+async function syncNowInternal(): Promise<Result<SyncNowResult>> {
+  const startedAt = nowIso();
+  const auth = await store.getAuth();
+  if (!auth?.token) {
+    await store.setLastSync({ at: startedAt, ok: false, error: 'NEED_LOGIN' });
+    return fail('NEED_LOGIN', '尚未登录，单词已保存在本地队列');
+  }
+
+  const settings = await store.getSettings();
+  let synced = 0;
+  try {
+    // 上限保护：队列最多 2000 条，100 条/批 → 最多 20 轮；这里留足余量。
+    for (let round = 0; round < 50; round += 1) {
+      const queue = await store.getQueue();
+      if (queue.length === 0) break;
+      const batch = takeBatch(queue, SYNC_BATCH_SIZE);
+      const response = await api.syncWordbook(settings.serverUrl, auth.token, batch);
+      const batchIds = new Set(batch.map((item) => item.clientId));
+      const doneIds = new Set<string>();
+      for (const item of response.items) {
+        if (batchIds.has(item.clientId)) doneIds.add(item.clientId);
+      }
+      if (doneIds.size === 0) {
+        throw new ApiError('BAD_RESPONSE', '服务端没有确认任何单词，已保留本地队列', 200);
+      }
+      await store.updateQueue((current) => ({
+        queue: removeByClientIds(current, doneIds),
+        meta: null,
+      }));
+      synced += doneIds.size;
+      if (doneIds.size < batch.length) break; // 部分条目未被确认：保留它们，等待下次同步
+    }
+    const pending = (await store.getQueue()).length;
+    await store.setLastSync({ at: nowIso(), ok: true, synced });
+    return ok({ synced, pending });
+  } catch (error) {
+    if (error instanceof ApiError) {
+      if (error.status === 401 || error.code === 'UNAUTHORIZED' || error.code === 'INVALID_CREDENTIALS') {
+        await store.setLastSync({ at: startedAt, ok: false, error: 'NEED_LOGIN' });
+        return fail('NEED_LOGIN', '登录已失效，请重新登录');
+      }
+      await store.setLastSync({ at: startedAt, ok: false, error: error.code });
+      return fail(error.code, error.message);
+    }
+    await store.setLastSync({ at: startedAt, ok: false, error: 'NETWORK_ERROR' });
+    return fail('NETWORK_ERROR', `同步失败：${errorMessage(error)}`);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// 登录 / 设置 / 状态
+// ---------------------------------------------------------------------------
+
+async function handleAuth(
+  kind: 'login' | 'register',
+  message: { username: string; password: string; serverUrl: string },
+): Promise<Result<LoginResult>> {
+  const username = (message.username ?? '').trim();
+  const password = message.password ?? '';
+  const rawServerUrl = (message.serverUrl ?? '').trim();
+  if (!isValidServerUrl(rawServerUrl)) {
+    return fail('INVALID_SERVER_URL', '服务器地址无效，请以 http:// 或 https:// 开头');
+  }
+  const serverUrl = normalizeServerUrl(rawServerUrl);
+  if (!/^[A-Za-z0-9_]{3,32}$/.test(username)) {
+    return fail('INVALID_USERNAME', '用户名需为 3–32 位字母、数字或下划线');
+  }
+  if (password.length < 8 || password.length > 128) {
+    return fail('INVALID_PASSWORD', '密码长度需为 8–128 位');
+  }
+
+  const previous = await store.getAuth();
+  try {
+    const response =
+      kind === 'login'
+        ? await api.login(serverUrl, username, password)
+        : await api.register(serverUrl, username, password);
+    const effectiveUsername = response.user.username || username;
+    await store.setAuth({
+      token: response.token,
+      username: effectiveUsername,
+      userId: response.user.id,
+      loginAt: nowIso(),
+    });
+    await store.saveSettings({ serverUrl });
+    await ensureAlarm();
+
+    const pendingBefore = (await store.getQueue()).length;
+    let warning: string | undefined;
+    if (previous?.username && previous.username !== effectiveUsername && pendingBefore > 0) {
+      warning = `检测到账号切换，本地仍有 ${pendingBefore} 条待同步单词，它们将同步到新账号`;
+    }
+
+    // 登录成功后立即尝试同步（不阻塞登录响应）。
+    void syncNowInternal().catch(() => undefined);
+    return ok({
+      loggedIn: true,
+      username: effectiveUsername,
+      userId: response.user.id,
+      serverUrl,
+      ...(warning ? { warning } : {}),
+    });
+  } catch (error) {
+    if (error instanceof ApiError) return fail(error.code, error.message);
+    return fail('AUTH_FAILED', `请求失败：${errorMessage(error)}`);
+  }
+}
+
+async function handleSaveSettings(patch: Partial<Settings>): Promise<Result<Settings>> {
+  if (typeof patch.serverUrl === 'string' && !isValidServerUrl(patch.serverUrl.trim())) {
+    return fail('INVALID_SERVER_URL', '服务器地址无效，请以 http:// 或 https:// 开头');
+  }
+  if (
+    typeof patch.syncIntervalMin === 'number' &&
+    (!Number.isFinite(patch.syncIntervalMin) ||
+      patch.syncIntervalMin < MIN_SYNC_INTERVAL_MIN ||
+      patch.syncIntervalMin > MAX_SYNC_INTERVAL_MIN)
+  ) {
+    return fail(
+      'INVALID_SYNC_INTERVAL',
+      `同步间隔需在 ${MIN_SYNC_INTERVAL_MIN}–${MAX_SYNC_INTERVAL_MIN} 分钟之间`,
+    );
+  }
+  const before = await store.getSettings();
+  const next = await store.saveSettings(patch);
+  // 服务器地址变更后，旧服务器的 token 不再有效：清除登录态（保留本地队列）。
+  if (next.serverUrl !== before.serverUrl && (await store.getAuth())) {
+    await store.clearAuth();
+  }
+  await ensureAlarm();
+  return ok(next);
+}
+
+async function handleTestServer(serverUrlInput?: string): Promise<Result<TestServerResult>> {
+  const settings = await store.getSettings();
+  const raw = (serverUrlInput ?? settings.serverUrl).trim();
+  if (!isValidServerUrl(raw)) {
+    return fail('INVALID_SERVER_URL', '服务器地址无效，请以 http:// 或 https:// 开头');
+  }
+  try {
+    const health = await api.healthz(normalizeServerUrl(raw), { timeoutMs: 8000 });
+    return ok({
+      status: health.status,
+      ...(health.version ? { version: health.version } : {}),
+      ...(health.time ? { time: health.time } : {}),
+    });
+  } catch (error) {
+    if (error instanceof ApiError) return fail(error.code, error.message);
+    return fail('NETWORK_ERROR', `无法连接服务器：${errorMessage(error)}`);
+  }
+}
+
+async function handleGetStatus(): Promise<Result<StatusData>> {
+  const [auth, settings, queue, lastSync] = await Promise.all([
+    store.getAuth(),
+    store.getSettings(),
+    store.getQueue(),
+    store.getLastSync(),
+  ]);
+  return ok({
+    loggedIn: Boolean(auth?.token),
+    username: auth?.username ?? null,
+    serverUrl: settings.serverUrl,
+    pending: queue.length,
+    lastSync,
+    settings,
+  });
+}
+
+// ---------------------------------------------------------------------------
+// 消息路由
+// ---------------------------------------------------------------------------
+
+async function handleBackgroundMessage(
+  message: Message,
+  sender: chrome.runtime.MessageSender,
+): Promise<Result<unknown>> {
+  switch (message.type) {
+    case 'translate': {
+      const tabId = sender.tab?.id ?? (await resolveTabId());
+      return handleTranslate(message, tabId);
+    }
+    case 'translatePage': {
+      const tabId = await resolveTabId(message.tabId);
+      if (tabId === null) return fail('NO_TAB', '找不到当前标签页');
+      return sendToContent<TranslatePagePayload>(tabId, {
+        type: 'translatePage',
+        force: Boolean(message.force),
+      });
+    }
+    case 'pageState': {
+      const tabId = await resolveTabId(message.tabId);
+      if (tabId === null) return fail('NO_TAB', '找不到当前标签页');
+      return sendToContent<PageState>(tabId, { type: 'pageState' });
+    }
+    case 'stopPage': {
+      const tabId = await resolveTabId(message.tabId);
+      if (tabId === null) return fail('NO_TAB', '找不到当前标签页');
+      return sendToContent<{ stopped: boolean }>(tabId, { type: 'stopPage' });
+    }
+    case 'restorePage': {
+      const tabId = await resolveTabId(message.tabId);
+      if (tabId === null) return fail('NO_TAB', '找不到当前标签页');
+      return sendToContent<{ restored: boolean }>(tabId, { type: 'restorePage' });
+    }
+    case 'saveWord':
+      return handleSaveWord(message, sender.tab?.url);
+    case 'syncNow':
+      return syncNowInternal();
+    case 'getStatus':
+      return handleGetStatus();
+    case 'login':
+      return handleAuth('login', message);
+    case 'register':
+      return handleAuth('register', message);
+    case 'logout': {
+      await store.clearAuth();
+      return ok({ loggedIn: false });
+    }
+    case 'testServer':
+      return handleTestServer(message.serverUrl);
+    case 'getSettings':
+      return ok(await store.getSettings());
+    case 'saveSettings':
+      return handleSaveSettings(message.settings ?? {});
+    default:
+      return fail('UNKNOWN_MESSAGE', `未知消息类型：${String((message as { type?: unknown }).type ?? '')}`);
+  }
+}
+
+chrome.runtime.onMessage.addListener((rawMessage: unknown, sender, sendResponse) => {
+  const message = rawMessage as Message;
+  if (!message || typeof message !== 'object') return false;
+
+  // content script 广播的整页翻译进度：补充 tabId 后转发给 popup/options。
+  if (message.type === 'pageProgress') {
+    const tabId = sender.tab?.id;
+    if (typeof tabId === 'number') {
+      const progress: PageProgress = { ...message, tabId };
+      broadcast(progress);
+    }
+    return false;
+  }
+
+  if (!isBackgroundMessage(message)) return false;
+
+  handleBackgroundMessage(message, sender)
+    .then((response) => sendResponse(response))
+    .catch((error) => sendResponse(fail('INTERNAL', `后台处理失败：${errorMessage(error)}`)));
+  return true;
+});
+
+// ---------------------------------------------------------------------------
+// 右键菜单
+// ---------------------------------------------------------------------------
+
+function removeAllMenus(): Promise<void> {
+  return new Promise((resolve) => {
+    try {
+      chrome.contextMenus.removeAll(() => resolve());
+    } catch {
+      resolve();
+    }
+  });
+}
+
+let menuSetup: Promise<void> = Promise.resolve();
+
+function setupMenus(): Promise<void> {
+  const run = menuSetup.then(async () => {
+    await removeAllMenus();
+    chrome.contextMenus.create({
+      id: MENU_IDS.translateSelection,
+      title: '雪英语：翻译选中文本',
+      contexts: ['selection'],
+    });
+    chrome.contextMenus.create({
+      id: MENU_IDS.saveSelection,
+      title: '雪英语：添加到单词本',
+      contexts: ['selection'],
+    });
+    chrome.contextMenus.create({
+      id: MENU_IDS.translatePage,
+      title: '雪英语：翻译整页',
+      contexts: ['page'],
+    });
+  }).catch((error) => {
+    console.warn('[雪英语] 创建右键菜单失败', error);
+  });
+  menuSetup = run.catch(() => undefined);
+  return run;
+}
+
+async function handleMenuClick(
+  info: chrome.contextMenus.OnClickData,
+  tab?: chrome.tabs.Tab,
+): Promise<void> {
+  const tabId = typeof tab?.id === 'number' ? tab.id : null;
+  if (tabId === null) return;
+  const menuId = String(info.menuItemId);
+
+  if (menuId === MENU_IDS.translateSelection) {
+    const text = (info.selectionText ?? '').replace(/\s+/g, ' ').trim();
+    if (!text) return;
+    await sendToContent<TranslateSelectionPayload>(tabId, {
+      type: 'translateSelection',
+      text,
+      fromMenu: true,
+    });
+    return;
+  }
+
+  if (menuId === MENU_IDS.saveSelection) {
+    const text = (info.selectionText ?? '').replace(/\s+/g, ' ').trim().slice(0, 200);
+    if (!text) return;
+    const settings = await store.getSettings();
+    const translation = await handleTranslate(
+      { text, from: 'auto', to: settings.targetLang, provider: settings.provider },
+      tabId,
+    );
+    const translationText = translation.ok ? translation.data.text : '';
+    const saved = await handleSaveWord(
+      {
+        word: text,
+        translation: translationText,
+        context: text,
+        sourceUrl: info.pageUrl ?? tab?.url,
+      },
+      tab?.url,
+    );
+    let toast: string;
+    if (!saved.ok) {
+      toast = `添加失败：${saved.error.message}`;
+    } else if (saved.data.synced) {
+      toast = '已添加到单词本并同步';
+    } else if (saved.data.loginRequired) {
+      toast = translationText
+        ? '已暂存到本地队列，登录后自动同步'
+        : '已暂存到本地队列（未获取到译文），登录后自动同步';
+    } else {
+      toast = translationText ? '已添加到单词本，等待同步' : '已添加到单词本（未获取到译文）';
+    }
+    await sendToContent<{ shown: boolean }>(tabId, { type: 'showToast', message: toast });
+    return;
+  }
+
+  if (menuId === MENU_IDS.translatePage) {
+    await sendToContent<TranslatePagePayload>(tabId, { type: 'translatePage', force: false });
+  }
+}
+
+chrome.contextMenus.onClicked.addListener((info, tab) => {
+  void handleMenuClick(info, tab).catch((error) => {
+    console.warn('[雪英语] 处理右键菜单失败', error);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// 定时同步
+// ---------------------------------------------------------------------------
+
+async function ensureAlarm(): Promise<void> {
+  const settings = await store.getSettings();
+  const period = Math.max(
+    MIN_SYNC_INTERVAL_MIN,
+    Math.min(MAX_SYNC_INTERVAL_MIN, Math.round(settings.syncIntervalMin)),
+  );
+  const existing = await chrome.alarms.get(SYNC_ALARM_NAME);
+  if (existing && existing.periodInMinutes === period) return;
+  await chrome.alarms.create(SYNC_ALARM_NAME, { periodInMinutes: period });
+}
+
+chrome.alarms.onAlarm.addListener((alarm) => {
+  if (alarm.name === SYNC_ALARM_NAME) {
+    void syncNowInternal().catch(() => undefined);
+  }
+});
+
+// ---------------------------------------------------------------------------
+// 生命周期
+// ---------------------------------------------------------------------------
+
+chrome.runtime.onInstalled.addListener(() => {
+  void setupMenus();
+  void ensureAlarm();
+});
+
+chrome.runtime.onStartup.addListener(() => {
+  void setupMenus();
+  void ensureAlarm();
+  void syncNowInternal().catch(() => undefined);
+});
