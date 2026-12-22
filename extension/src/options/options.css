@@ -359,6 +359,43 @@ select {
   line-height: 1.7;
 }
 
+.about-text + .about-text,
+#update-info {
+  margin-top: 8px;
+}
+
+.about-text code,
+.update-notes code {
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--panel-soft);
+  color: var(--text);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+  font-size: 12px;
+}
+
+.update-notes {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px dashed var(--border);
+  color: var(--muted);
+  font-size: 12.5px;
+  line-height: 1.7;
+}
+
+.update-notes p {
+  margin: 0 0 6px;
+}
+
+.update-notes p:last-child {
+  margin-bottom: 0;
+}
+
+.update-notes strong {
+  color: var(--text);
+  font-weight: 600;
+}
+
 @media (max-width: 620px) {
   .page {
     padding: 18px 12px 36px;

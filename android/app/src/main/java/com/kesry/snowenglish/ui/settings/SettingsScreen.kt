@@ -1,5 +1,9 @@
 package com.kesry.snowenglish.ui.settings
 
+import android.content.ActivityNotFoundException
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -16,6 +20,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -34,7 +39,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.kesry.snowenglish.BuildConfig
@@ -58,6 +65,7 @@ fun SettingsScreen() {
     val viewModel: SettingsViewModel = containerViewModel { SettingsViewModel(it) }
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
+    val context = LocalContext.current
 
     var showServerDialog by remember { mutableStateOf(false) }
     var serverInput by remember { mutableStateOf(state.serverUrl) }
@@ -235,6 +243,16 @@ fun SettingsScreen() {
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+                Spacer(Modifier.height(12.dp))
+                HorizontalDivider()
+                Spacer(Modifier.height(12.dp))
+                UpdateSection(
+                    state = state.updateState,
+                    onCheck = viewModel::checkForUpdate,
+                    onOpenUrl = { url ->
+                        openUrl(context, url) { message -> viewModel.showMessage(message) }
+                    },
+                )
             }
             Spacer(Modifier.height(8.dp))
         }
@@ -297,5 +315,138 @@ fun SettingsScreen() {
                 TextButton(onClick = viewModel::dismissLogout) { Text("取消") }
             },
         )
+    }
+}
+
+/**
+ * “关于”卡片内的检查更新区域：
+ * 检查中 / 已是最新 / 发现新版本（下载更新 + 查看发布页）/ 失败原因。
+ */
+@Composable
+private fun UpdateSection(
+    state: UpdateUiState,
+    onCheck: () -> Unit,
+    onOpenUrl: (String) -> Unit,
+) {
+    val checking = state == UpdateUiState.Checking
+    Text("应用更新", style = MaterialTheme.typography.titleSmall)
+    Spacer(Modifier.height(4.dp))
+    when (state) {
+        UpdateUiState.Idle -> Text(
+            text = "从 GitHub Releases 检查是否有新的 Android 版本。",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        UpdateUiState.Checking -> Row(verticalAlignment = Alignment.CenterVertically) {
+            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+            Spacer(Modifier.width(8.dp))
+            Text(
+                text = "正在检查更新…",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        is UpdateUiState.UpToDate -> Text(
+            text = "已是最新版本（当前 v${state.currentVersion}）。",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.primary,
+        )
+        is UpdateUiState.Failed -> Text(
+            text = "检查更新失败：${state.message}",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.error,
+        )
+        is UpdateUiState.Available -> Column {
+            Text(
+                text = "发现新版本 v${state.latestVersion}（当前 v${state.currentVersion}）",
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.primary,
+            )
+            if (state.notes.isNotBlank()) {
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = state.notes,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 4,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            if (state.downloadUrl == null) {
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = "该版本暂未提供 APK 安装包，请前往发布页查看。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Spacer(Modifier.height(8.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                val downloadUrl = state.downloadUrl
+                if (downloadUrl != null) {
+                    Button(
+                        onClick = { onOpenUrl(downloadUrl) },
+                        modifier = Modifier.weight(1f),
+                    ) { Text("下载更新") }
+                }
+                OutlinedButton(
+                    onClick = { onOpenUrl(state.releaseUrl) },
+                    modifier = Modifier.weight(1f),
+                ) { Text("查看发布页") }
+            }
+        }
+    }
+    Spacer(Modifier.height(10.dp))
+    OutlinedButton(
+        onClick = onCheck,
+        enabled = !checking,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        if (checking) {
+            CircularProgressIndicator(
+                modifier = Modifier.size(16.dp),
+                strokeWidth = 2.dp,
+                color = MaterialTheme.colorScheme.primary,
+            )
+            Spacer(Modifier.width(8.dp))
+            Text("检查中…")
+        } else {
+            Text(
+                if (state is UpdateUiState.Failed || state is UpdateUiState.UpToDate) {
+                    "重新检查更新"
+                } else {
+                    "检查更新"
+                },
+            )
+        }
+    }
+    Spacer(Modifier.height(4.dp))
+    Text(
+        text = "新版本 APK 由 GitHub Releases 提供，将通过浏览器下载，下载完成后点击安装。",
+        style = MaterialTheme.typography.labelSmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+}
+
+/** 用系统浏览器打开链接（下载 APK / 查看发布页）；失败时回调可读提示。 */
+private fun openUrl(context: Context, url: String, onError: (String) -> Unit) {
+    val target = url.trim()
+    if (target.isBlank()) {
+        onError("链接无效，无法打开")
+        return
+    }
+    try {
+        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(target)).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        context.startActivity(intent)
+    } catch (e: ActivityNotFoundException) {
+        onError("没有可以打开链接的浏览器")
+    } catch (e: Exception) {
+        onError("无法打开链接：${e.message ?: "未知错误"}")
     }
 }

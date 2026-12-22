@@ -7,7 +7,7 @@ import type {
 } from './types';
 
 /** 扩展版本号需与 manifest.json / package.json 保持一致（CI 会校验后两者）。 */
-export const EXTENSION_VERSION = '0.1.0';
+export const EXTENSION_VERSION = '0.1.1';
 
 export const STORAGE_KEYS = {
   settings: 'settings',
@@ -15,6 +15,7 @@ export const STORAGE_KEYS = {
   wordQueue: 'wordQueue',
   translateCache: 'translateCache',
   lastSync: 'lastSync',
+  pendingUpdate: 'pendingUpdate',
 } as const;
 
 export const DEFAULT_SETTINGS: Settings = {

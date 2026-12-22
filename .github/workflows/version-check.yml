@@ -1,0 +1,48 @@
+name: Version Check
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "server/VERSION"
+      - "android/VERSION"
+      - "extension/manifest.json"
+      - "extension/package.json"
+      - ".github/workflows/version-check.yml"
+  pull_request:
+    paths:
+      - "server/VERSION"
+      - "android/VERSION"
+      - "extension/manifest.json"
+      - "extension/package.json"
+      - ".github/workflows/version-check.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  major-sync:
+    name: Major versions in sync
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check major versions
+        run: |
+          SERVER=$(tr -d ' \r\n' < server/VERSION)
+          ANDROID=$(tr -d ' \r\n' < android/VERSION)
+          EXTENSION=$(node -p "require('./extension/manifest.json').version")
+          PKG=$(node -p "require('./extension/package.json').version")
+          major() { echo "$1" | cut -d. -f1; }
+          echo "server=$SERVER android=$ANDROID extension=$EXTENSION package=$PKG"
+          if [ "$EXTENSION" != "$PKG" ]; then
+            echo "::error::extension manifest version ($EXTENSION) != package.json version ($PKG)"
+            exit 1
+          fi
+          MS=$(major "$SERVER"); MA=$(major "$ANDROID"); ME=$(major "$EXTENSION")
+          if [ "$MS" != "$MA" ] || [ "$MS" != "$ME" ]; then
+            echo "::error::Major versions must match across components: server=$MS android=$MA extension=$ME"
+            exit 1
+          fi
+          echo "Major version $MS is consistent across all components."

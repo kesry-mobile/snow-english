@@ -187,6 +187,52 @@ export interface TestServerResult {
   time?: string;
 }
 
+// ---------------------------------------------------------------------------
+// 扩展更新（GitHub Releases / chrome.runtime.requestUpdateCheck）
+// ---------------------------------------------------------------------------
+
+export type StoreUpdateStatus = 'update_available' | 'no_update' | 'throttled' | 'error';
+
+/** chrome.runtime.requestUpdateCheck 的统一结果（unpacked 扩展可能为 error/throttled）。 */
+export interface StoreUpdateCheck {
+  status: StoreUpdateStatus;
+  version?: string;
+  error?: string;
+}
+
+export interface UpdateCheckData {
+  currentVersion: string;
+  latestVersion: string | null;
+  /** latestVersion 是否确实高于 currentVersion（商店更新可能没有版本号）。 */
+  latestIsNewer: boolean;
+  hasUpdate: boolean;
+  /** GitHub release 的 .zip 资产地址（仅当 GitHub 版本更新时提供）。 */
+  downloadUrl: string | null;
+  /** GitHub release 页面（html_url）。 */
+  releaseUrl: string | null;
+  releaseName: string | null;
+  publishedAt: string | null;
+  checkedAt: string;
+  store: StoreUpdateCheck;
+  pendingUpdateVersion: string | null;
+  /** 商店更新（requestUpdateCheck）或 onUpdateAvailable 记录了比当前更新的版本。 */
+  storeUpdateAvailable: boolean;
+  /** GitHub 检查失败时的错误信息（此时可能仍能通过商店更新）。 */
+  githubError: string | null;
+}
+
+export interface ApplyUpdateData {
+  action: 'reload' | 'open_url';
+  url?: string;
+  version?: string | null;
+}
+
+/** chrome.runtime.onUpdateAvailable 记录的待更新版本。 */
+export interface PendingUpdate {
+  version: string;
+  at: string;
+}
+
 export interface PageState {
   state: PageTranslateState;
   done: number;
@@ -248,6 +294,8 @@ export type Message =
   | { type: 'testServer'; serverUrl?: string }
   | { type: 'getSettings' }
   | { type: 'saveSettings'; settings: Partial<Settings> }
+  | { type: 'checkUpdate' }
+  | { type: 'applyUpdate' }
   // background → content script
   | { type: 'translateWithChrome'; text: string; from?: string; to?: string }
   | { type: 'translateSelection'; text: string; fromMenu?: boolean }
@@ -271,6 +319,8 @@ const BACKGROUND_MESSAGE_TYPES: ReadonlySet<string> = new Set([
   'testServer',
   'getSettings',
   'saveSettings',
+  'checkUpdate',
+  'applyUpdate',
 ]);
 
 export function isBackgroundMessage(message: unknown): message is Message {

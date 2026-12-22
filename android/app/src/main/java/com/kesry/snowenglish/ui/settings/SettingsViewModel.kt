@@ -3,6 +3,7 @@ package com.kesry.snowenglish.ui.settings
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.kesry.snowenglish.data.repo.MetaKeys
+import com.kesry.snowenglish.data.update.UpdateCheckResult
 import com.kesry.snowenglish.di.AppContainer
 import com.kesry.snowenglish.util.AppResult
 import com.kesry.snowenglish.util.ServerUrl
@@ -12,6 +13,26 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+
+/** “关于 → 检查更新”的界面状态。 */
+sealed interface UpdateUiState {
+    data object Idle : UpdateUiState
+
+    data object Checking : UpdateUiState
+
+    data class UpToDate(val currentVersion: String, val latestVersion: String) : UpdateUiState
+
+    data class Available(
+        val currentVersion: String,
+        val latestVersion: String,
+        val downloadUrl: String?,
+        val releaseUrl: String,
+        val notes: String,
+        val publishedAt: String,
+    ) : UpdateUiState
+
+    data class Failed(val message: String) : UpdateUiState
+}
 
 /** 设置页（A-11）：服务器地址、每日目标、TTS 语速、立即同步、退出登录、关于。 */
 class SettingsViewModel(private val container: AppContainer) : ViewModel() {
@@ -27,6 +48,7 @@ class SettingsViewModel(private val container: AppContainer) : ViewModel() {
         val syncing: Boolean = false,
         val message: String? = null,
         val logoutDialog: Boolean = false,
+        val updateState: UpdateUiState = UpdateUiState.Idle,
     )
 
     private data class Snapshot(
@@ -97,6 +119,35 @@ class SettingsViewModel(private val container: AppContainer) : ViewModel() {
 
     fun testTts() {
         container.tts.speak("Hello! Welcome to Snow English. Keep learning every day.")
+    }
+
+    /** 检查更新：请求 GitHub Releases，按 semver 与当前版本比较。 */
+    fun checkForUpdate() {
+        if (_uiState.value.updateState == UpdateUiState.Checking) return
+        _uiState.update { it.copy(updateState = UpdateUiState.Checking) }
+        viewModelScope.launch {
+            val state = when (val result = container.updateChecker.check()) {
+                is UpdateCheckResult.UpdateAvailable -> UpdateUiState.Available(
+                    currentVersion = result.currentVersion,
+                    latestVersion = result.latestVersion,
+                    downloadUrl = result.downloadUrl,
+                    releaseUrl = result.releaseUrl,
+                    notes = result.notes,
+                    publishedAt = result.publishedAt,
+                )
+                is UpdateCheckResult.UpToDate -> UpdateUiState.UpToDate(
+                    currentVersion = result.currentVersion,
+                    latestVersion = result.latestVersion,
+                )
+                is UpdateCheckResult.Failure -> UpdateUiState.Failed(result.message)
+            }
+            _uiState.update { it.copy(updateState = state) }
+        }
+    }
+
+    /** 供界面提示使用（例如无法打开下载链接）。 */
+    fun showMessage(text: String) {
+        _uiState.update { it.copy(message = text) }
     }
 
     fun syncNow() {

@@ -3,6 +3,18 @@
 All notable changes to the Snow English Android app are documented here.
 Format based on [Keep a Changelog](https://keepachangelog.com/); versioning follows [SemVer](https://semver.org/).
 
+## [0.1.2] - 2026-12-22
+
+### Added
+
+- Settings → About: "Check for updates" queries GitHub Releases (`android-v*` stable releases, highest semver), compares against the installed version and shows checking / up to date / update available / failure states.
+- When a newer version is available, shows "Download update" (opens the release APK URL in the browser) and "View release page"; handles releases without an APK asset, network errors and GitHub API rate limits (HTTP 403/429).
+- Unit tests for semver comparison, GitHub release parsing/filtering and update-check error handling.
+
+### Changed
+
+- Version bumped to 0.1.2 (versionCode 102).
+
 ## [0.1.1] - 2026-12-22
 
 ### Fixed

@@ -1,6 +1,7 @@
 package com.kesry.snowenglish.di
 
 import android.app.Application
+import com.kesry.snowenglish.BuildConfig
 import com.kesry.snowenglish.data.local.AppDatabase
 import com.kesry.snowenglish.data.prefs.UserPrefs
 import com.kesry.snowenglish.data.remote.ApiClient
@@ -13,6 +14,8 @@ import com.kesry.snowenglish.data.repo.MetaStore
 import com.kesry.snowenglish.data.repo.StatsRepository
 import com.kesry.snowenglish.data.repo.StudyRepository
 import com.kesry.snowenglish.data.repo.WordbookRepository
+import com.kesry.snowenglish.data.update.OkHttpUpdateHttpClient
+import com.kesry.snowenglish.data.update.UpdateChecker
 import com.kesry.snowenglish.sync.SyncManager
 import com.kesry.snowenglish.util.TtsManager
 import kotlinx.coroutines.CoroutineScope
@@ -59,6 +62,17 @@ class AppContainer(app: Application) {
         .build()
 
     private val api: ApiService = ApiClient.create(okHttpClient)
+
+    // 检查更新：访问 GitHub Releases 的独立客户端，不经过服务器地址改写与鉴权拦截器
+    private val updateHttpClient: OkHttpClient = OkHttpClient.Builder()
+        .connectTimeout(10, TimeUnit.SECONDS)
+        .readTimeout(20, TimeUnit.SECONDS)
+        .build()
+
+    val updateChecker = UpdateChecker(
+        http = OkHttpUpdateHttpClient(updateHttpClient),
+        currentVersionProvider = { BuildConfig.VERSION_NAME },
+    )
 
     val authRepository = AuthRepository(api, prefs, database, meta)
     val contentRepository = ContentRepository(api, database, prefs, meta)

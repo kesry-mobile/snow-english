@@ -46,8 +46,20 @@ concurrency:
 | `DOCKERHUB_USERNAME` | Secret | 否 | Docker Hub 用户名 |
 | `DOCKERHUB_TOKEN` | Secret | 否 | Docker Hub Access Token（Read & Write） |
 | `ANDROID_API_BASE_URL` | Variable | 否 | Android 默认服务端地址（缺省使用占位域名） |
+| `ANDROID_KEYSTORE_BASE64` | Secret | 建议 | Android 固定签名 keystore 的 base64（单行） |
+| `ANDROID_KEYSTORE_PASSWORD` | Secret | 建议 | keystore 密码 |
+| `ANDROID_KEY_ALIAS` | Secret | 建议 | key 别名（如 `snowenglish`） |
+| `ANDROID_KEY_PASSWORD` | Secret | 建议 | key 密码 |
 
 > 本地记录放在 `.security/`（已被 `.gitignore` 忽略），禁止提交。文档中只出现占位值。
+
+### 4.1 Android 固定签名（升级保留数据的关键）
+
+- 配置上述 4 个 Android 签名 Secrets 后，`android.yml` 会解码 keystore 并执行 `assembleRelease`，产出 `snow-english-android-<version>-release.apk`。
+- 未配置时回退为 `assembleDebug`：GitHub Actions 每次运行都会生成新的 debug keystore，**不同 CI 构建之间签名不同，无法覆盖安装**（只能卸载重装，应用数据会丢失）。
+- 固定签名后，后续版本可直接覆盖安装；Android 的 DataStore（服务器地址、登录 token、设置）与 Room（学习进度、单词本、打卡）会保留。
+- keystore 与密码只保存在本地 `.security/` 和 GitHub Secrets 中；丢失 keystore 将导致后续版本无法覆盖安装。
+- 本地签名构建：设置 `ANDROID_KEYSTORE_PATH`、`ANDROID_KEYSTORE_PASSWORD`、`ANDROID_KEY_ALIAS`、`ANDROID_KEY_PASSWORD` 后执行 `./gradlew assembleRelease`。
 
 ## 5. 构建环境
 
@@ -67,7 +79,7 @@ concurrency:
 
 - 每次运行上传 Artifact（保留 14 天）：
   - `server-binary`：`snow-server-linux-amd64`、`snow-server-linux-arm64`
-  - `android-apk`：`snow-english-android-<version>-debug.apk`
+  - `android-apk`：`snow-english-android-<version>-release.apk`（已配置签名 Secrets）或 `snow-english-android-<version>-debug.apk`（未配置）
   - `extension-zip`：`snow-english-extension-<version>.zip`
 - 标签运行额外创建 GitHub Release 并附加对应制品。
 

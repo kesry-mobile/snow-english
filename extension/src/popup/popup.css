@@ -424,6 +424,13 @@ body {
   transition: width 0.2s ease;
 }
 
+.update-note {
+  margin: 8px 0 0;
+  color: var(--muted);
+  font-size: 11.5px;
+  line-height: 1.55;
+}
+
 .app-footer {
   display: flex;
   align-items: center;

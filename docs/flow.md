@@ -224,3 +224,19 @@ flowchart TD
     T -- android-v* --> R2[附加 APK 到 Release]
     T -- extension-v* --> R3[附加扩展 zip 到 Release]
 ```
+
+## 11. 客户端检查更新流程（扩展 / Android）
+
+```mermaid
+flowchart TD
+    A[用户点击"检查更新"] --> B{扩展: chrome.runtime.requestUpdateCheck<br/>Android: 请求 GitHub Releases}
+    B -- 扩展商店更新可用 --> C[记录待更新版本<br/>点击"更新"→ chrome.runtime.reload]
+    B -- 检查 GitHub Releases --> D[筛选 extension-v* / android-v*<br/>按 semver 取最新稳定版]
+    D --> E{latest > current?}
+    E -- 否 --> F[显示"已是最新版本"]
+    E -- 是 --> G[显示新版本号与更新说明<br/>显示"更新/下载更新"按钮]
+    G --> H{安装方式}
+    H -- 扩展 unpacked --> I[打开 zip 下载/发布页<br/>解压覆盖同目录后重新加载<br/>chrome.storage.local 配置保留]
+    H -- Android --> J[浏览器打开 APK 下载地址<br/>安装覆盖（需同签名）<br/>DataStore/Room 数据保留]
+    B -- 网络错误/限流 --> K[显示可读错误提示，可重试]
+```

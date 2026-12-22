@@ -13,6 +13,7 @@ import { createMemoryCache } from './translate';
 import type {
   AuthState,
   LastSync,
+  PendingUpdate,
   ProviderSetting,
   QueueItem,
   Settings,
@@ -210,4 +211,25 @@ export async function getLastSync(): Promise<LastSync | null> {
 
 export async function setLastSync(lastSync: LastSync): Promise<void> {
   await writeKey(STORAGE_KEYS.lastSync, lastSync);
+}
+
+// ---------------------------------------------------------------------------
+// pendingUpdate（chrome.runtime.onUpdateAvailable 记录的待更新版本）
+// ---------------------------------------------------------------------------
+
+export async function getPendingUpdate(): Promise<PendingUpdate | null> {
+  const raw = await readKey<Partial<PendingUpdate> | undefined>(STORAGE_KEYS.pendingUpdate);
+  if (!raw || typeof raw.version !== 'string' || !raw.version.trim()) return null;
+  return {
+    version: raw.version.trim(),
+    at: typeof raw.at === 'string' ? raw.at : '',
+  };
+}
+
+export async function setPendingUpdate(pending: PendingUpdate): Promise<void> {
+  await writeKey(STORAGE_KEYS.pendingUpdate, pending);
+}
+
+export async function clearPendingUpdate(): Promise<void> {
+  await chrome.storage.local.remove(STORAGE_KEYS.pendingUpdate);
 }

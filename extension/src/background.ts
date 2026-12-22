@@ -1,6 +1,7 @@
 import * as api from './shared/api';
 import { ApiError } from './shared/api';
 import {
+  EXTENSION_VERSION,
   MAX_CACHEABLE_TEXT_LENGTH,
   MAX_SYNC_INTERVAL_MIN,
   MENU_IDS,
@@ -17,12 +18,23 @@ import { createQueueItem, enqueueWord, removeByClientIds, takeBatch } from './sh
 import * as store from './shared/storage';
 import { createMemoryCache, translateText } from './shared/translate';
 import type { ProviderFn } from './shared/translate';
+import {
+  buildUpdateCheckData,
+  compareVersions,
+  decideUpdateAction,
+  fetchLatestExtensionRelease,
+  runStoreUpdateCheck,
+  UpdateCheckError,
+} from './shared/updates';
+import type { ExtensionRelease } from './shared/updates';
 import { ProviderError, isBackgroundMessage } from './shared/types';
 import type {
+  ApplyUpdateData,
   LoginResult,
   Message,
   PageProgress,
   PageState,
+  PendingUpdate,
   ProviderId,
   ProviderSetting,
   Result,
@@ -30,12 +42,14 @@ import type {
   SaveWordResult,
   Settings,
   StatusData,
+  StoreUpdateCheck,
   SyncNowResult,
   TestServerResult,
   TranslatePagePayload,
   TranslateResponseData,
   TranslateSelectionPayload,
   TranslateWithChromePayload,
+  UpdateCheckData,
 } from './shared/types';
 
 /**
@@ -442,6 +456,138 @@ async function handleGetStatus(): Promise<Result<StatusData>> {
 }
 
 // ---------------------------------------------------------------------------
+// 扩展更新（GitHub Releases + chrome.runtime.requestUpdateCheck）
+// ---------------------------------------------------------------------------
+
+let lastStoreUpdateCheck: StoreUpdateCheck | null = null;
+let cachedRelease: ExtensionRelease | null = null;
+
+/** 当前扩展版本：以 manifest 为唯一来源（manifest.json / package.json 由 CI 校验一致）。 */
+function currentExtensionVersion(): string {
+  try {
+    return chrome.runtime.getManifest().version;
+  } catch {
+    return EXTENSION_VERSION;
+  }
+}
+
+/**
+ * 调用 chrome.runtime.requestUpdateCheck 并兜底所有异常。
+ * 仅商店/CRX 安装有效；unpacked 扩展可能返回 no_update/throttled 或直接报错，
+ * 失败不会抛出，调用方始终回退到 GitHub Releases 检查。
+ */
+async function requestStoreUpdateCheck(): Promise<StoreUpdateCheck> {
+  try {
+    return await runStoreUpdateCheck(() => chrome.runtime.requestUpdateCheck());
+  } catch (error) {
+    return { status: 'error', error: errorMessage(error) };
+  }
+}
+
+/** 读取 onUpdateAvailable 记录的待更新版本；若已不高于当前版本则清理。 */
+async function loadPendingUpdate(currentVersion: string): Promise<PendingUpdate | null> {
+  const pending = await store.getPendingUpdate();
+  if (!pending) return null;
+  if (compareVersions(pending.version, currentVersion) <= 0) {
+    await store.clearPendingUpdate();
+    return null;
+  }
+  return pending;
+}
+
+async function handleCheckUpdate(): Promise<Result<UpdateCheckData>> {
+  const currentVersion = currentExtensionVersion();
+  const [storeCheck, pending] = await Promise.all([
+    requestStoreUpdateCheck(),
+    loadPendingUpdate(currentVersion),
+  ]);
+  lastStoreUpdateCheck = storeCheck;
+
+  let release: ExtensionRelease | null = null;
+  let githubError: string | null = null;
+  try {
+    release = await fetchLatestExtensionRelease();
+    cachedRelease = release;
+  } catch (error) {
+    githubError = error instanceof UpdateCheckError ? error.message : errorMessage(error);
+  }
+
+  const data = buildUpdateCheckData({
+    currentVersion,
+    release,
+    githubError,
+    store: storeCheck,
+    pendingUpdateVersion: pending?.version ?? null,
+  });
+
+  // GitHub 检查失败且商店/待更新也没有可用更新时，返回明确错误；
+  // 否则返回已获得的信息（例如 GitHub 被限流但商店更新可用）。
+  if (data.githubError && !data.hasUpdate) {
+    return fail('UPDATE_CHECK_FAILED', `检查更新失败：${data.githubError}`);
+  }
+  return ok(data);
+}
+
+/** 先让消息响应返回，再重新加载扩展以应用商店更新。 */
+function scheduleExtensionReload(): void {
+  setTimeout(() => {
+    try {
+      chrome.runtime.reload();
+    } catch (error) {
+      console.warn('[雪英语] 重新加载扩展失败', error);
+    }
+  }, 80);
+}
+
+async function handleApplyUpdate(): Promise<Result<ApplyUpdateData>> {
+  const currentVersion = currentExtensionVersion();
+  const [storeCheck, pending] = await Promise.all([
+    lastStoreUpdateCheck?.status === 'update_available'
+      ? Promise.resolve(lastStoreUpdateCheck)
+      : requestStoreUpdateCheck(),
+    loadPendingUpdate(currentVersion),
+  ]);
+  lastStoreUpdateCheck = storeCheck;
+
+  let release: ExtensionRelease | null = cachedRelease;
+  let fetchError: string | null = null;
+  if (!release || compareVersions(release.version, currentVersion) <= 0) {
+    try {
+      release = await fetchLatestExtensionRelease();
+      cachedRelease = release;
+    } catch (error) {
+      fetchError = error instanceof UpdateCheckError ? error.message : errorMessage(error);
+    }
+  }
+
+  const decision = decideUpdateAction({
+    currentVersion,
+    store: storeCheck,
+    pendingUpdateVersion: pending?.version ?? null,
+    release,
+  });
+
+  if (decision.action === 'reload') {
+    scheduleExtensionReload();
+    return ok({ action: 'reload', version: decision.version });
+  }
+
+  if (decision.action === 'open_url') {
+    try {
+      await chrome.tabs.create({ url: decision.url });
+    } catch (error) {
+      return fail('OPEN_URL_FAILED', `无法打开更新页面：${errorMessage(error)}`);
+    }
+    return ok({ action: 'open_url', url: decision.url, version: decision.version });
+  }
+
+  return fail(
+    'NO_UPDATE',
+    fetchError ? `无法获取更新地址：${fetchError}` : '当前没有可用的更新（可能已是最新版本）',
+  );
+}
+
+// ---------------------------------------------------------------------------
 // 消息路由
 // ---------------------------------------------------------------------------
 
@@ -497,6 +643,10 @@ async function handleBackgroundMessage(
       return ok(await store.getSettings());
     case 'saveSettings':
       return handleSaveSettings(message.settings ?? {});
+    case 'checkUpdate':
+      return handleCheckUpdate();
+    case 'applyUpdate':
+      return handleApplyUpdate();
     default:
       return fail('UNKNOWN_MESSAGE', `未知消息类型：${String((message as { type?: unknown }).type ?? '')}`);
   }
@@ -657,10 +807,22 @@ chrome.alarms.onAlarm.addListener((alarm) => {
 chrome.runtime.onInstalled.addListener(() => {
   void setupMenus();
   void ensureAlarm();
+  void loadPendingUpdate(currentExtensionVersion()).catch(() => undefined);
 });
 
 chrome.runtime.onStartup.addListener(() => {
   void setupMenus();
   void ensureAlarm();
   void syncNowInternal().catch(() => undefined);
+  void loadPendingUpdate(currentExtensionVersion()).catch(() => undefined);
+});
+
+// 商店安装的扩展在后台下载好更新后触发：记录待更新版本，供 popup/options 的“更新”按钮使用。
+chrome.runtime.onUpdateAvailable.addListener((details) => {
+  const version = typeof details?.version === 'string' ? details.version.trim() : '';
+  if (!version) return;
+  lastStoreUpdateCheck = { status: 'update_available', version };
+  void store
+    .setPendingUpdate({ version, at: nowIso() })
+    .catch((error) => console.warn('[雪英语] 记录待更新版本失败', error));
 });

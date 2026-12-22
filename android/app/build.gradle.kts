@@ -1,4 +1,5 @@
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+import java.io.File
 
 plugins {
     id("com.android.application")
@@ -22,6 +23,18 @@ val apiBaseUrlValue: String =
         ?: System.getenv("ANDROID_API_BASE_URL")?.trim()?.takeIf { it.isNotEmpty() }
         ?: "https://api.snow-english.example"
 
+// 发布签名：CI 解码 ANDROID_KEYSTORE_BASE64 后设置 ANDROID_KEYSTORE_PATH；本地可直接设置这四个环境变量。
+// 未配置时 release 回退 debug 签名（仅用于本地调试，CI 的 android-v* 标签发布要求配置签名 Secrets）。
+val releaseKeystorePath: String? = System.getenv("ANDROID_KEYSTORE_PATH")?.trim()?.takeIf { it.isNotEmpty() }
+val releaseKeystorePassword: String? = System.getenv("ANDROID_KEYSTORE_PASSWORD")
+val releaseKeyAlias: String? = System.getenv("ANDROID_KEY_ALIAS")
+val releaseKeyPassword: String? = System.getenv("ANDROID_KEY_PASSWORD")
+val hasReleaseSigning: Boolean = releaseKeystorePath != null &&
+    File(releaseKeystorePath).isFile &&
+    !releaseKeystorePassword.isNullOrEmpty() &&
+    !releaseKeyAlias.isNullOrEmpty() &&
+    !releaseKeyPassword.isNullOrEmpty()
+
 android {
     namespace = "com.kesry.snowenglish"
     compileSdk = 35
@@ -40,12 +53,28 @@ android {
         }
     }
 
+    signingConfigs {
+        if (hasReleaseSigning) {
+            create("release") {
+                storeFile = File(releaseKeystorePath!!)
+                storePassword = releaseKeystorePassword
+                keyAlias = releaseKeyAlias
+                keyPassword = releaseKeyPassword
+            }
+        }
+    }
+
     buildTypes {
         debug {
             isMinifyEnabled = false
         }
         release {
             isMinifyEnabled = false
+            signingConfig = if (hasReleaseSigning) {
+                signingConfigs.getByName("release")
+            } else {
+                signingConfigs.getByName("debug")
+            }
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro",
@@ -61,6 +90,12 @@ android {
     buildFeatures {
         compose = true
         buildConfig = true
+    }
+
+    lint {
+        // 发布构建不运行 lintVital（避免 CI 额外拉取 lint-gradle 及非阻塞告警影响发布）
+        checkReleaseBuilds = false
+        abortOnError = false
     }
 
     packaging {

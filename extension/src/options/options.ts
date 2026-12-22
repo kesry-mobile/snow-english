@@ -8,6 +8,7 @@ import {
   normalizeServerUrl,
 } from '../shared/constants';
 import type {
+  ApplyUpdateData,
   BilingualStyle,
   LastSync,
   LoginResult,
@@ -18,6 +19,7 @@ import type {
   StatusData,
   TargetLang,
   TestServerResult,
+  UpdateCheckData,
 } from '../shared/types';
 
 /**
@@ -55,11 +57,19 @@ const els = {
   saveSettingsBtn: byId<HTMLButtonElement>('save-settings-btn'),
   resetSettingsBtn: byId<HTMLButtonElement>('reset-settings-btn'),
   settingsMessage: byId<HTMLParagraphElement>('settings-message'),
+  updatePill: byId<HTMLSpanElement>('update-pill'),
+  currentVersion: byId<HTMLSpanElement>('current-version'),
+  updateInfo: byId<HTMLParagraphElement>('update-info'),
+  checkUpdateBtn: byId<HTMLButtonElement>('check-update-btn'),
+  applyUpdateBtn: byId<HTMLButtonElement>('apply-update-btn'),
+  updateVersion: byId<HTMLSpanElement>('update-version'),
+  updateMessage: byId<HTMLParagraphElement>('update-message'),
 };
 
 let statusData: StatusData | null = null;
 let authBusy = false;
 let savingSettings = false;
+let updateBusy = false;
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -94,6 +104,14 @@ function setMessage(
   element.classList.remove('message-error', 'message-ok');
   if (kind === 'error') element.classList.add('message-error');
   else if (kind === 'ok') element.classList.add('message-ok');
+}
+
+function setPill(element: HTMLElement, text: string, kind: 'muted' | 'ok' | 'error' | 'accent'): void {
+  element.textContent = text;
+  element.classList.remove('pill-muted', 'pill-ok', 'pill-error');
+  if (kind === 'muted') element.classList.add('pill-muted');
+  else if (kind === 'ok') element.classList.add('pill-ok');
+  else if (kind === 'error') element.classList.add('pill-error');
 }
 
 function hideMessage(element: HTMLElement): void {
@@ -343,6 +361,111 @@ async function handleReset(): Promise<void> {
 }
 
 // ---------------------------------------------------------------------------
+// 版本与更新
+// ---------------------------------------------------------------------------
+
+function renderUpdateCheck(data: UpdateCheckData): void {
+  els.currentVersion.textContent = data.currentVersion;
+  els.version.textContent = data.currentVersion;
+  const latest = data.latestVersion;
+
+  if (data.hasUpdate) {
+    setPill(els.updatePill, '有新版本', 'accent');
+    const storeHint = data.storeUpdateAvailable ? ' · 商店更新已就绪' : '';
+    if (data.latestIsNewer && latest !== null) {
+      els.updateInfo.textContent = `发现新版本 v${latest}（当前 v${data.currentVersion}）${storeHint}`;
+      els.updateVersion.textContent = `v${latest}`;
+    } else {
+      els.updateInfo.textContent = `发现新版本（当前 v${data.currentVersion}）${storeHint}`;
+      els.updateVersion.textContent = '新版本';
+    }
+    els.applyUpdateBtn.hidden = false;
+    if (data.githubError) {
+      setMessage(
+        els.updateMessage,
+        `GitHub 检查失败：${data.githubError}（将使用商店更新）`,
+        'muted',
+      );
+    } else if (data.storeUpdateAvailable) {
+      setMessage(els.updateMessage, '点击“更新”将重新加载扩展以完成商店更新。', 'ok');
+    } else if (data.releaseName) {
+      setMessage(els.updateMessage, `最新发布：${data.releaseName}`, 'ok');
+    } else {
+      setMessage(els.updateMessage, '点击“更新”下载新版本。', 'ok');
+    }
+    return;
+  }
+
+  els.applyUpdateBtn.hidden = true;
+  if (latest === null) {
+    setPill(els.updatePill, '无发布版本', 'muted');
+    els.updateInfo.textContent = '未找到已发布的扩展版本（extension-v*）。';
+    hideMessage(els.updateMessage);
+    return;
+  }
+  setPill(els.updatePill, '已是最新', 'ok');
+  els.updateInfo.textContent = `当前已是最新版本（v${data.currentVersion}）。`;
+  hideMessage(els.updateMessage);
+}
+
+async function handleCheckUpdate(): Promise<void> {
+  if (updateBusy) return;
+  updateBusy = true;
+  els.checkUpdateBtn.disabled = true;
+  els.checkUpdateBtn.textContent = '检查中…';
+  els.applyUpdateBtn.hidden = true;
+  hideMessage(els.updateMessage);
+  setPill(els.updatePill, '检查中…', 'muted');
+
+  const result = await safeSend<UpdateCheckData>({ type: 'checkUpdate' });
+  els.checkUpdateBtn.disabled = false;
+  els.checkUpdateBtn.textContent = '检查更新';
+  if (!result.ok) {
+    setPill(els.updatePill, '检查失败', 'error');
+    els.updateInfo.textContent = '无法检查更新。';
+    setMessage(els.updateMessage, result.error.message, 'error');
+    updateBusy = false;
+    return;
+  }
+  renderUpdateCheck(result.data);
+  updateBusy = false;
+}
+
+async function handleApplyUpdate(): Promise<void> {
+  if (updateBusy) return;
+  updateBusy = true;
+  els.applyUpdateBtn.disabled = true;
+  hideMessage(els.updateMessage);
+  setMessage(els.updateMessage, '正在准备更新…', 'muted');
+
+  const result = await safeSend<ApplyUpdateData>({ type: 'applyUpdate' });
+  if (!result.ok) {
+    els.applyUpdateBtn.disabled = false;
+    setMessage(els.updateMessage, result.error.message, 'error');
+    updateBusy = false;
+    return;
+  }
+
+  if (result.data.action === 'reload') {
+    setMessage(els.updateMessage, '正在重新加载扩展以完成更新…', 'ok');
+    // 扩展通常会立即重新加载并关闭当前页面；若没有发生，稍后恢复按钮。
+    window.setTimeout(() => {
+      els.applyUpdateBtn.disabled = false;
+      updateBusy = false;
+    }, 2000);
+    return;
+  }
+
+  setMessage(
+    els.updateMessage,
+    '已打开下载/发布页。请下载新版本 zip 并解压覆盖当前扩展目录，然后在 chrome://extensions 点击“重新加载”（不要删除扩展）。',
+    'ok',
+  );
+  els.applyUpdateBtn.disabled = false;
+  updateBusy = false;
+}
+
+// ---------------------------------------------------------------------------
 // 初始化
 // ---------------------------------------------------------------------------
 
@@ -371,11 +494,20 @@ function bindEvents(): void {
       void handleAuth('login');
     }
   });
+  els.checkUpdateBtn.addEventListener('click', () => {
+    void handleCheckUpdate();
+  });
+  els.applyUpdateBtn.addEventListener('click', () => {
+    void handleApplyUpdate();
+  });
 }
 
 async function init(): Promise<void> {
   try {
-    els.version.textContent = chrome.runtime.getManifest().version;
+    const version = chrome.runtime.getManifest().version;
+    els.version.textContent = version;
+    els.currentVersion.textContent = version;
+    els.updatePill.textContent = `v${version}`;
   } catch {
     // 忽略版本读取失败
   }

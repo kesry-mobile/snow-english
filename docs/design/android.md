@@ -202,16 +202,24 @@ data class SrsState(
 - `app/build.gradle.kts`：
   - `buildConfigField("String", "API_BASE_URL", "\"${project.findProperty("apiBaseUrl") ?: "https://api.snow-english.example"}\"")`
   - `buildFeatures { compose = true; buildConfig = true }`
+  - 签名：若环境变量 `ANDROID_KEYSTORE_PATH`、`ANDROID_KEYSTORE_PASSWORD`、`ANDROID_KEY_ALIAS`、`ANDROID_KEY_PASSWORD` 均提供，则 release 使用固定 keystore 签名；否则 release 回退 debug 签名（本地可构建）。
 - 依赖仓库：`google()`、`mavenCentral()`。
 - 单元测试：`./gradlew testDebugUnitTest`；构建：`./gradlew assembleDebug`。
+
+## 8.1 检查更新（v0.1.2+）
+
+- 数据源：GitHub Releases API `https://api.github.com/repos/kesry-mobile/snow-english/releases?per_page=30`，筛选 `android-v*` 稳定版，按 semver 取最新；取 `.apk` 资源与 `html_url`。
+- 比较 `BuildConfig.VERSION_NAME`：有新版本时在“设置 → 关于”显示最新版本、更新说明与“下载更新”按钮；按钮用 `Intent.ACTION_VIEW` 打开 APK 下载地址，由系统浏览器下载后安装。
+- 失败（网络错误、限流 403/429、无发布）在页面显示可读提示，不影响其他功能。
+- 更新保留数据的前提：同包名 + 同签名。CI 需配置固定签名 Secrets（见 `docs/ci-cd.md`），否则 debug 签名每次不同，只能卸载重装。
 
 ## 9. CI（android.yml）
 
 1. 读取 `android/VERSION`，校验标签（`android-v*` 时）。
 2. `actions/setup-java@v4`（temurin 17）+ `gradle/actions/setup-gradle@v4`。
 3. `android-actions/setup-android@v3`（可选，确保 SDK 平台）。
-4. `./gradlew testDebugUnitTest assembleDebug --no-daemon`。
-5. 上传 `app/build/outputs/apk/debug/app-debug.apk`，重命名为 `snow-english-android-<version>-debug.apk`。
+4. 配置了签名 Secrets 时解码 keystore 并 `./gradlew assembleRelease`；否则 `./gradlew assembleDebug`。
+5. 上传 APK，重命名为 `snow-english-android-<version>-release.apk` 或 `-debug.apk`。
 6. 标签时创建 Release 并附加 APK。
 
 ## 10. 验收自检
@@ -220,3 +228,4 @@ data class SrsState(
 - [ ] 单元测试覆盖 SRS。
 - [ ] 三端 API DTO 与 `docs/api.md` 字段一致。
 - [ ] 首次启动可配置服务器地址并登录。
+- [ ] 设置页可检查更新并下载最新 APK。

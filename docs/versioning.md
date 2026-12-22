@@ -2,7 +2,8 @@
 
 ## 1. 原则
 
-- 三个组件（`android`、`server`、`extension`）**独立版本**，互不绑定。
+- 三个组件（`android`、`server`、`extension`）**小版本（MINOR / PATCH）各自独立**，可按各自节奏发布。
+- **大版本（MAJOR）必须同步**：三个组件的 MAJOR 号始终保持一致（当前均为 `0`；升级到 `1.x` 时三个组件一起升 MAJOR）。CI 的 `version-check.yml` 会校验三者 MAJOR 一致，不一致则失败。
 - 采用语义化版本 `MAJOR.MINOR.PATCH`：
   - MAJOR：不兼容的接口/数据变更
   - MINOR：向后兼容的新功能
@@ -48,7 +49,7 @@ Android 与扩展同理，只需修改各自版本文件。
 | 组件 | 产物 | 位置 |
 | --- | --- | --- |
 | 服务端 | Docker 镜像 | `ghcr.io/kesry-mobile/snow-english-server:vX.Y.Z`、`:latest`、`:sha-<short>`（可选 Docker Hub 同名仓库） |
-| Android | Debug APK | GitHub Release 附件 `snow-english-android-vX.Y.Z-debug.apk` |
+| Android | APK（配置签名 Secrets 后为固定签名 release，否则 debug） | GitHub Release 附件 `snow-english-android-X.Y.Z-release.apk` 或 `snow-english-android-X.Y.Z-debug.apk` |
 | 扩展 | 解压包 zip | GitHub Release 附件 `snow-english-extension-vX.Y.Z.zip` |
 
 ## 5. 变更记录
@@ -62,6 +63,7 @@ Android 与扩展同理，只需修改各自版本文件。
 | --- | --- | --- | --- | --- |
 | 2026-12-22 | 0.1.0 | 0.1.0 | 0.1.0 | 首个 MVP |
 | 2026-12-22 | 0.1.0 | 0.1.1 | 0.1.0 | Android 支持 IPv6 字面量服务器地址 |
+| 2026-12-22 | 0.1.0 | 0.1.2 | 0.1.1 | 扩展/Android 增加检查更新与更新入口；Android 固定签名 |
 
 ## 7. 分支与提交
 

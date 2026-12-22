@@ -211,3 +211,13 @@ type Message =
 - 仅使用：`storage`、`contextMenus`、`alarms`、`activeTab`、`scripting`、`<all_urls>`（整页翻译）。
 - 不读取浏览历史、不注入广告、不上传页面内容；仅上传用户主动保存的单词与上下文。
 - 翻译请求直接发往所选翻译源；服务端请求仅发往用户配置的地址。
+
+## 15. 检查更新（v0.1.1+）
+
+- 数据源：GitHub Releases API `https://api.github.com/repos/kesry-mobile/snow-english/releases?per_page=30`，筛选 `extension-v*` 稳定版，按 semver 取最新，取 `.zip` 资源与 `html_url`。
+- `background` 消息：
+  - `checkUpdate`：返回当前版本（`chrome.runtime.getManifest().version`）、最新版本、是否有更新、下载/发布页 URL、`chrome.runtime.requestUpdateCheck()` 状态（商店/CRX 安装可用；unpacked 可能为 `no_update`/`throttled`/报错，需容错）。
+  - `applyUpdate`：商店更新可用时 `chrome.runtime.reload()`；否则 `chrome.tabs.create` 打开下载/发布页。
+- 监听 `chrome.runtime.onUpdateAvailable` 记录待更新版本。
+- popup 与 options 均显示当前版本、检查更新按钮、发现新版本提示与更新按钮；options 中说明更新不会清除 `chrome.storage.local`（设置、登录态、待同步队列）。
+- 配置持久化：`chrome.storage.local` 在扩展更新/重新加载后保留（同一扩展 ID）；卸载重装或从不同目录加载 unpacked 扩展会生成新 ID，配置丢失。unpacked 更新方式：下载 zip 解压覆盖同一目录 → `chrome://extensions` 点击"重新加载"（不要移除扩展）。

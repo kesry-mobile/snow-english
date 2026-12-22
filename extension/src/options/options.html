@@ -113,10 +113,39 @@
         <p id="settings-message" class="message" role="status" hidden></p>
       </section>
 
+      <section class="panel" aria-labelledby="update-title">
+        <div class="panel-head">
+          <h2 id="update-title">版本与更新</h2>
+          <span id="update-pill" class="pill pill-muted">v0.1.1</span>
+        </div>
+        <p class="about-text">
+          当前版本：<strong id="current-version">0.1.1</strong>；更新源：GitHub Releases（标签
+          <code>extension-v*</code>）。
+        </p>
+        <p id="update-info" class="about-text">点击“检查更新”查询最新版本。</p>
+        <div class="button-row">
+          <button id="check-update-btn" class="button" type="button">检查更新</button>
+          <button id="apply-update-btn" class="button button-primary" type="button" hidden>
+            更新到 <span id="update-version">新版本</span>
+          </button>
+        </div>
+        <p id="update-message" class="message" role="status" hidden></p>
+        <div class="update-notes">
+          <p>
+            更新不会清除 <code>chrome.storage.local</code> 中的设置、登录状态与待同步队列（单词不会丢失）。
+          </p>
+          <p>
+            未打包（unpacked）安装的更新方式：下载新版本 zip 并解压，<strong>覆盖当前扩展目录</strong> → 打开
+            <code>chrome://extensions</code> → 点击扩展卡片上的“重新加载”。<strong>不要删除扩展</strong>，否则 Chrome
+            可能清除本地存储。
+          </p>
+        </div>
+      </section>
+
       <section class="panel" aria-labelledby="about-title">
         <h2 id="about-title">关于</h2>
         <p class="about-text">
-          雪英语扩展 <span id="version">0.1.0</span>。翻译请求直接发往所选翻译源（免费接口，无需 API Key）；
+          雪英语扩展 <span id="version">0.1.1</span>。翻译请求直接发往所选翻译源（免费接口，无需 API Key）；
           扩展仅保存你主动收藏的单词与上下文，不收集浏览历史，不上传页面内容。
         </p>
       </section>

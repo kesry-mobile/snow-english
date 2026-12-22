@@ -3,6 +3,7 @@ import {
   PROVIDER_SHORT_LABELS,
 } from '../shared/constants';
 import type {
+  ApplyUpdateData,
   BilingualStyle,
   LastSync,
   Message,
@@ -14,6 +15,7 @@ import type {
   TestServerResult,
   TranslatePagePayload,
   TranslateResponseData,
+  UpdateCheckData,
 } from '../shared/types';
 
 /**
@@ -53,6 +55,13 @@ const els = {
   pageStop: byId<HTMLButtonElement>('page-stop'),
   pageRestore: byId<HTMLButtonElement>('page-restore'),
   pageMessage: byId<HTMLParagraphElement>('page-message'),
+  updatePill: byId<HTMLSpanElement>('update-pill'),
+  currentVersion: byId<HTMLSpanElement>('current-version'),
+  updateInfo: byId<HTMLParagraphElement>('update-info'),
+  checkUpdate: byId<HTMLButtonElement>('check-update'),
+  applyUpdate: byId<HTMLButtonElement>('apply-update'),
+  updateVersion: byId<HTMLSpanElement>('update-version'),
+  updateMessage: byId<HTMLParagraphElement>('update-message'),
 };
 
 let activeTabId: number | null = null;
@@ -62,6 +71,7 @@ let pageUnavailable = false;
 let quickTranslation: { text: string; translation: string } | null = null;
 let quickBusy = false;
 let syncing = false;
+let updateBusy = false;
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -474,6 +484,107 @@ async function handlePageRestore(): Promise<void> {
 }
 
 // ---------------------------------------------------------------------------
+// 版本与更新
+// ---------------------------------------------------------------------------
+
+function renderUpdateCheck(data: UpdateCheckData): void {
+  els.currentVersion.textContent = data.currentVersion;
+  els.version.textContent = data.currentVersion;
+  const latest = data.latestVersion;
+
+  if (data.hasUpdate) {
+    setPill(els.updatePill, '有新版本', 'accent');
+    const storeHint = data.storeUpdateAvailable ? ' · 商店更新已就绪' : '';
+    if (data.latestIsNewer && latest !== null) {
+      els.updateInfo.textContent = `发现新版本 v${latest}（当前 v${data.currentVersion}）${storeHint}`;
+      els.updateVersion.textContent = `v${latest}`;
+    } else {
+      els.updateInfo.textContent = `发现新版本（当前 v${data.currentVersion}）${storeHint}`;
+      els.updateVersion.textContent = '新版本';
+    }
+    els.applyUpdate.hidden = false;
+    if (data.githubError) {
+      setMessage(
+        els.updateMessage,
+        `GitHub 检查失败：${data.githubError}（将使用商店更新）`,
+        'muted',
+      );
+    } else if (data.storeUpdateAvailable) {
+      setMessage(els.updateMessage, '点击“更新”将重新加载扩展以完成商店更新。', 'ok');
+    } else if (data.releaseName) {
+      setMessage(els.updateMessage, `最新发布：${data.releaseName}`, 'ok');
+    } else {
+      setMessage(els.updateMessage, '点击“更新”下载新版本。', 'ok');
+    }
+    return;
+  }
+
+  els.applyUpdate.hidden = true;
+  if (latest === null) {
+    setPill(els.updatePill, '无发布版本', 'muted');
+    els.updateInfo.textContent = '未找到已发布的扩展版本（extension-v*）。';
+    hideMessage(els.updateMessage);
+    return;
+  }
+  setPill(els.updatePill, '已是最新', 'ok');
+  els.updateInfo.textContent = `当前已是最新版本（v${data.currentVersion}）。`;
+  hideMessage(els.updateMessage);
+}
+
+async function handleCheckUpdate(): Promise<void> {
+  if (updateBusy) return;
+  updateBusy = true;
+  els.checkUpdate.disabled = true;
+  els.checkUpdate.textContent = '检查中…';
+  els.applyUpdate.hidden = true;
+  hideMessage(els.updateMessage);
+  setPill(els.updatePill, '检查中…', 'muted');
+
+  const result = await safeSend<UpdateCheckData>({ type: 'checkUpdate' });
+  els.checkUpdate.disabled = false;
+  els.checkUpdate.textContent = '检查更新';
+  if (!result.ok) {
+    setPill(els.updatePill, '检查失败', 'error');
+    els.updateInfo.textContent = '无法检查更新。';
+    setMessage(els.updateMessage, result.error.message, 'error');
+    updateBusy = false;
+    return;
+  }
+  renderUpdateCheck(result.data);
+  updateBusy = false;
+}
+
+async function handleApplyUpdate(): Promise<void> {
+  if (updateBusy) return;
+  updateBusy = true;
+  els.applyUpdate.disabled = true;
+  hideMessage(els.updateMessage);
+  setMessage(els.updateMessage, '正在准备更新…', 'muted');
+
+  const result = await safeSend<ApplyUpdateData>({ type: 'applyUpdate' });
+  if (!result.ok) {
+    els.applyUpdate.disabled = false;
+    setMessage(els.updateMessage, result.error.message, 'error');
+    updateBusy = false;
+    return;
+  }
+
+  if (result.data.action === 'reload') {
+    setMessage(els.updateMessage, '正在重新加载扩展以完成更新…', 'ok');
+    // 扩展通常会立即重新加载并关闭 popup；若没有发生，稍后恢复按钮。
+    window.setTimeout(() => {
+      els.applyUpdate.disabled = false;
+      updateBusy = false;
+    }, 2000);
+    return;
+  }
+
+  setMessage(els.updateMessage, '已打开下载/发布页：下载新版本后按说明更新。', 'ok');
+  els.applyUpdate.disabled = false;
+  updateBusy = false;
+}
+
+// ---------------------------------------------------------------------------
 // 事件与初始化
 // ---------------------------------------------------------------------------
 
@@ -533,11 +644,20 @@ function bindEvents(): void {
   els.pageRestore.addEventListener('click', () => {
     void handlePageRestore();
   });
+  els.checkUpdate.addEventListener('click', () => {
+    void handleCheckUpdate();
+  });
+  els.applyUpdate.addEventListener('click', () => {
+    void handleApplyUpdate();
+  });
 }
 
 async function init(): Promise<void> {
   try {
-    els.version.textContent = chrome.runtime.getManifest().version;
+    const version = chrome.runtime.getManifest().version;
+    els.version.textContent = version;
+    els.currentVersion.textContent = version;
+    els.updatePill.textContent = `v${version}`;
   } catch {
     // 忽略版本读取失败
   }
