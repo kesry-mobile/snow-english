@@ -1,0 +1,25 @@
+# Build artifacts
+dist/
+data/
+*.db
+*.db-wal
+*.db-shm
+*.db-journal
+snow-server
+*.test
+*.out
+coverage.*
+
+# Local environment / tooling
+.git
+.gitignore
+.env
+.env.*
+.idea/
+.vscode/
+
+# Tests are not needed inside the image build context
+**/*_test.go
+
+# Documentation
+*.md

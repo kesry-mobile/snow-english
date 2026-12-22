@@ -1,0 +1,199 @@
+// Package store implements SQLite persistence for the Snow English server.
+package store
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	_ "modernc.org/sqlite" // registers the pure-Go "sqlite" driver
+)
+
+// Sentinel errors returned by store methods.
+var (
+	// ErrNotFound is returned when a requested row does not exist (or is not
+	// owned by the requesting user).
+	ErrNotFound = errors.New("not found")
+	// ErrUsernameTaken is returned when a username is already registered.
+	ErrUsernameTaken = errors.New("username taken")
+)
+
+// Store wraps the SQLite connection pool.
+type Store struct {
+	db *sql.DB
+}
+
+// Open opens (creating if needed) the SQLite database at path, applies the
+// connection pragmas (WAL, foreign keys, busy timeout) and runs migrations.
+func Open(path string) (*Store, error) {
+	if strings.TrimSpace(path) == "" {
+		return nil, errors.New("empty database path")
+	}
+	dsn := path
+	if !strings.HasPrefix(dsn, "file:") {
+		dsn = "file:" + dsn
+	}
+	sep := "?"
+	if strings.Contains(dsn, "?") {
+		sep = "&"
+	}
+	dsn += sep + "_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=foreign_keys(1)"
+
+	db, err := sql.Open("sqlite", dsn)
+	if err != nil {
+		return nil, fmt.Errorf("open sqlite: %w", err)
+	}
+	// SQLite allows a single writer; serializing all access on one connection
+	// avoids SQLITE_BUSY write-lock contention. Reads share the connection,
+	// which is sufficient for the personal-scale workload.
+	db.SetMaxOpenConns(1)
+	db.SetMaxIdleConns(1)
+	db.SetConnMaxLifetime(0)
+
+	if err := db.PingContext(context.Background()); err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("ping sqlite: %w", err)
+	}
+	s := &Store{db: db}
+	if err := s.migrate(context.Background()); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+	return s, nil
+}
+
+// Close closes the underlying database.
+func (s *Store) Close() error { return s.db.Close() }
+
+// DB exposes the underlying *sql.DB (used by tests and maintenance tasks).
+func (s *Store) DB() *sql.DB { return s.db }
+
+var schemaStatements = []string{
+	`CREATE TABLE IF NOT EXISTS users (
+		id INTEGER PRIMARY KEY AUTOINCREMENT,
+		username TEXT NOT NULL UNIQUE,
+		password_hash TEXT NOT NULL,
+		display_name TEXT NOT NULL,
+		daily_goal INTEGER NOT NULL DEFAULT 20,
+		created_at TEXT NOT NULL,
+		updated_at TEXT NOT NULL
+	)`,
+	`CREATE TABLE IF NOT EXISTS word_packs (
+		code TEXT PRIMARY KEY,
+		name TEXT NOT NULL,
+		description TEXT NOT NULL,
+		level TEXT NOT NULL,
+		version TEXT NOT NULL,
+		sort_order INTEGER NOT NULL DEFAULT 0,
+		updated_at TEXT NOT NULL
+	)`,
+	`CREATE TABLE IF NOT EXISTS words (
+		id INTEGER PRIMARY KEY AUTOINCREMENT,
+		pack_code TEXT NOT NULL REFERENCES word_packs(code),
+		headword TEXT NOT NULL,
+		phonetic_uk TEXT NOT NULL DEFAULT '',
+		phonetic_us TEXT NOT NULL DEFAULT '',
+		part_of_speech TEXT NOT NULL DEFAULT '',
+		definitions_json TEXT NOT NULL,
+		phrases_json TEXT NOT NULL DEFAULT '[]',
+		tags_json TEXT NOT NULL DEFAULT '[]',
+		difficulty INTEGER NOT NULL DEFAULT 1,
+		audio_url TEXT NOT NULL DEFAULT '',
+		version TEXT NOT NULL,
+		created_at TEXT NOT NULL,
+		updated_at TEXT NOT NULL,
+		UNIQUE(pack_code, headword)
+	)`,
+	`CREATE INDEX IF NOT EXISTS idx_words_pack_id ON words(pack_code, id)`,
+	`CREATE TABLE IF NOT EXISTS grammar_points (
+		id INTEGER PRIMARY KEY AUTOINCREMENT,
+		level TEXT NOT NULL,
+		title TEXT NOT NULL,
+		summary TEXT NOT NULL,
+		sections_json TEXT NOT NULL,
+		examples_json TEXT NOT NULL,
+		tips_json TEXT NOT NULL DEFAULT '[]',
+		sort_order INTEGER NOT NULL DEFAULT 0,
+		version TEXT NOT NULL,
+		created_at TEXT NOT NULL,
+		updated_at TEXT NOT NULL,
+		UNIQUE(level, title)
+	)`,
+	`CREATE TABLE IF NOT EXISTS wordbook (
+		id INTEGER PRIMARY KEY AUTOINCREMENT,
+		user_id INTEGER NOT NULL REFERENCES users(id),
+		client_id TEXT NOT NULL,
+		word TEXT NOT NULL,
+		translation TEXT NOT NULL DEFAULT '',
+		phonetic TEXT NOT NULL DEFAULT '',
+		context TEXT NOT NULL DEFAULT '',
+		source_url TEXT NOT NULL DEFAULT '',
+		source TEXT NOT NULL DEFAULT 'extension',
+		status TEXT NOT NULL DEFAULT 'new',
+		created_at TEXT NOT NULL,
+		updated_at TEXT NOT NULL,
+		UNIQUE(user_id, client_id)
+	)`,
+	`CREATE INDEX IF NOT EXISTS idx_wordbook_user_updated ON wordbook(user_id, updated_at)`,
+	`CREATE TABLE IF NOT EXISTS word_progress (
+		user_id INTEGER NOT NULL REFERENCES users(id),
+		word_id INTEGER NOT NULL,
+		state TEXT NOT NULL,
+		due_at TEXT NOT NULL,
+		interval_days REAL NOT NULL DEFAULT 0,
+		ease REAL NOT NULL DEFAULT 2.5,
+		repetitions INTEGER NOT NULL DEFAULT 0,
+		lapses INTEGER NOT NULL DEFAULT 0,
+		last_reviewed_at TEXT,
+		updated_at TEXT NOT NULL,
+		PRIMARY KEY (user_id, word_id)
+	)`,
+	`CREATE INDEX IF NOT EXISTS idx_progress_user_due ON word_progress(user_id, due_at)`,
+	`CREATE TABLE IF NOT EXISTS checkins (
+		user_id INTEGER NOT NULL REFERENCES users(id),
+		date TEXT NOT NULL,
+		learned_count INTEGER NOT NULL DEFAULT 0,
+		reviewed_count INTEGER NOT NULL DEFAULT 0,
+		correct_count INTEGER NOT NULL DEFAULT 0,
+		wrong_count INTEGER NOT NULL DEFAULT 0,
+		duration_sec INTEGER NOT NULL DEFAULT 0,
+		created_at TEXT NOT NULL,
+		updated_at TEXT NOT NULL,
+		PRIMARY KEY (user_id, date)
+	)`,
+	`CREATE TABLE IF NOT EXISTS content_meta (
+		key TEXT PRIMARY KEY,
+		value TEXT NOT NULL,
+		updated_at TEXT NOT NULL
+	)`,
+	`CREATE TABLE IF NOT EXISTS schema_migrations (
+		version INTEGER PRIMARY KEY,
+		applied_at TEXT NOT NULL
+	)`,
+}
+
+func (s *Store) migrate(ctx context.Context) error {
+	for _, stmt := range schemaStatements {
+		if _, err := s.db.ExecContext(ctx, stmt); err != nil {
+			return fmt.Errorf("migrate: %w", err)
+		}
+	}
+	now := time.Now().UTC().Format(time.RFC3339)
+	if _, err := s.db.ExecContext(ctx, `INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES(1, ?)`, now); err != nil {
+		return fmt.Errorf("record migration: %w", err)
+	}
+	return nil
+}
+
+// isUniqueViolation reports whether err is a SQLite UNIQUE/PRIMARY KEY
+// constraint failure.
+func isUniqueViolation(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := err.Error()
+	return strings.Contains(msg, "UNIQUE constraint failed") || strings.Contains(msg, "constraint failed")
+}

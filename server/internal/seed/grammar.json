@@ -1,0 +1,449 @@
+[
+  {
+    "level": "primary",
+    "title": "一般现在时",
+    "summary": "表示经常发生的动作、习惯或客观事实，是小学阶段最常用的时态。",
+    "sections": [
+      {"heading": "基本用法", "body": "一般现在时用来描述经常性、习惯性的动作，或客观存在的状态和事实。常与 always、usually、often、every day 等时间状语连用。例如：I read English every morning. 我每天早上读英语。"},
+      {"heading": "第三人称单数的变化", "body": "主语是 he、she、it 或单个人名、单数名词时，动词要用第三人称单数形式：一般在词尾加 -s（reads）；以 s、x、ch、sh、o 结尾的加 -es（goes、watches）；辅音字母加 y 结尾的变 y 为 i 再加 -es（studies）。"},
+      {"heading": "否定句和疑问句", "body": "实义动词的否定句用 do not / does not + 动词原形，疑问句用 Do / Does 开头。例如：She does not like milk. 她不喜欢牛奶。Does your father work here? 你父亲在这里工作吗？注意助动词 does 已经体现了三单，后面的动词要还原。"}
+    ],
+    "examples": [
+      {"en": "She likes apples.", "zh": "她喜欢苹果。"},
+      {"en": "We go to school from Monday to Friday.", "zh": "我们周一到周五上学。"},
+      {"en": "Does he play football after school?", "zh": "他放学后踢足球吗？"}
+    ],
+    "tips": ["第三人称单数的 -s 是高频失分点，写完句子要回头检查主语和动词是否一致。", "be 动词的否定和疑问不需要 do：He is not a doctor. / Is he a doctor?"]
+  },
+  {
+    "level": "primary",
+    "title": "现在进行时",
+    "summary": "表示说话时正在进行的动作，结构是 be + 动词 -ing。",
+    "sections": [
+      {"heading": "结构与用法", "body": "现在进行时的结构是 am / is / are + 动词的 -ing 形式，表示说话这一刻正在进行的动作，常与 now、look、listen 等词连用。例如：Look! The children are playing in the garden. 看！孩子们正在花园里玩。"},
+      {"heading": "动词 -ing 的变化规则", "body": "一般直接加 -ing（read → reading）；以不发音的 e 结尾去 e 加 -ing（write → writing）；以重读闭音节结尾且末尾只有一个辅音字母的双写该字母再加 -ing（run → running、swim → swimming）；以 ie 结尾变 ie 为 y 加 -ing（lie → lying）。"},
+      {"heading": "常见句型", "body": "否定句在 be 后加 not：He is not sleeping. 他没在睡觉。一般疑问句把 be 提到句首：Are you listening? 你在听吗？特殊疑问句用疑问词加 be 加主语：What are you doing? 你在做什么？"}
+    ],
+    "examples": [
+      {"en": "My mother is cooking dinner now.", "zh": "我妈妈现在正在做晚饭。"},
+      {"en": "The boys are running on the playground.", "zh": "男孩们正在操场上跑步。"},
+      {"en": "Are you reading a book?", "zh": "你正在看书吗？"}
+    ],
+    "tips": ["看到 Look!、Listen!、now 这些提示词，优先考虑现在进行时。", "run、swim、sit 这类词要双写末尾字母，别写成 runing、swiming。"]
+  },
+  {
+    "level": "primary",
+    "title": "名词的单数与复数",
+    "summary": "掌握可数名词复数的变化规则和常见不规则形式。",
+    "sections": [
+      {"heading": "规则变化", "body": "可数名词表示两个或两个以上时用复数：一般加 -s（books）；以 s、x、ch、sh 结尾加 -es（buses、boxes、watches）；以辅音字母加 y 结尾变 y 为 i 加 -es（baby → babies）；以 f 或 fe 结尾多变为 -ves（leaf → leaves、knife → knives）。"},
+      {"heading": "不规则变化", "body": "有些名词的复数形式需要单独记忆：man → men、woman → women、child → children、foot → feet、tooth → teeth、mouse → mice、sheep → sheep、fish → fish（表示条数时）。"},
+      {"heading": "不可数名词", "body": "water、milk、bread、rice、information 等不可数名词没有复数形式，不能直接加 a / an，表示数量时要用 a glass of water、a piece of bread 这样的量词结构。"}
+    ],
+    "examples": [
+      {"en": "There are two apples on the plate.", "zh": "盘子里有两个苹果。"},
+      {"en": "The children are playing games.", "zh": "孩子们正在玩游戏。"},
+      {"en": "I would like a glass of water.", "zh": "我想要一杯水。"}
+    ],
+    "tips": ["名词前有 two、three、many 等词时，后面的可数名词要用复数。", "sheep 和 fish 的单复数同形，不要写成 sheeps。"]
+  },
+  {
+    "level": "primary",
+    "title": "冠词 a、an、the 的基本用法",
+    "summary": "区分不定冠词 a/an 与定冠词 the 的使用场景。",
+    "sections": [
+      {"heading": "a 和 an 的选择", "body": "a / an 用于可数名词单数前，表示泛指“一个”。以辅音音素开头的词前用 a（a book、a university），以元音音素开头的词前用 an（an apple、an hour、an orange）。判断依据是读音而不是字母。"},
+      {"heading": "定冠词 the 的用法", "body": "the 表示特指，指双方都知道的人或物、上文提到过的人或物，或独一无二的事物。例如：The sun is very bright today. 今天太阳很亮。I saw a cat. The cat was black. 我看见一只猫，那只猫是黑色的。"},
+      {"heading": "不用冠词的情况", "body": "在球类运动、三餐、学科名称前一般不用冠词：play football、have breakfast、study English。表示泛指的复数名词和不可数名词前也不用冠词：I like music. 我喜欢音乐。"}
+    ],
+    "examples": [
+      {"en": "I have an orange and a banana.", "zh": "我有一个橙子和一根香蕉。"},
+      {"en": "The girl in red is my sister.", "zh": "那个穿红衣服的女孩是我妹妹。"},
+      {"en": "We play basketball after school.", "zh": "我们放学后打篮球。"}
+    ],
+    "tips": ["判断 a 还是 an，看后面单词开头的音素：an hour 的 h 不发音，所以用 an。", "三餐、球类、学科前通常不加 the，这是常考搭配。"]
+  },
+  {
+    "level": "primary",
+    "title": "形容词的比较级",
+    "summary": "用 -er / more 表示两者之间的比较，用 the -est / the most 表示最高级。",
+    "sections": [
+      {"heading": "比较级的构成", "body": "单音节和部分双音节形容词在词尾加 -er：tall → taller、big → bigger（双写）、happy → happier（变 y 为 i）。多音节形容词前加 more：beautiful → more beautiful。不规则变化需要记忆：good → better、bad → worse、many/much → more。"},
+      {"heading": "比较的句型", "body": "A 比 B 更……用 A + be + 比较级 + than + B。例如：Tom is taller than Jack. 汤姆比杰克高。表示两者一样用 as + 原级 + as：This book is as interesting as that one."},
+      {"heading": "最高级", "body": "三者或三者以上比较用 the + 最高级，常与 in / of 短语连用。例如：She is the tallest girl in our class. 她是我们班最高的女孩。"}
+    ],
+    "examples": [
+      {"en": "This bag is heavier than that one.", "zh": "这个包比那个重。"},
+      {"en": "My sister is the youngest in the family.", "zh": "我妹妹是家里最小的。"},
+      {"en": "English is as important as maths.", "zh": "英语和数学一样重要。"}
+    ],
+    "tips": ["比较级前可以加 much、a little 表示程度：much better 好得多。", "big、hot 等重读闭音节词要双写末尾字母再加 -er。"]
+  },
+  {
+    "level": "primary",
+    "title": "be 动词与一般疑问句",
+    "summary": "掌握 am、is、are 的搭配以及把陈述句变成一般疑问句的方法。",
+    "sections": [
+      {"heading": "be 动词的搭配", "body": "I 用 am，he / she / it 和单数名词用 is，you / we / they 和复数名词用 are。缩写形式要会读会写：I am = I'm、she is = she's、they are = they're。"},
+      {"heading": "变一般疑问句", "body": "把 be 动词提到主语前面，句末用问号，第一人称要改成第二人称。例如：You are a student. → Are you a student? 回答用 Yes, I am. 或 No, I'm not."},
+      {"heading": "否定句", "body": "在 be 动词后加 not：He is not (isn't) at home. 他不在家。They are not (aren't) from China. 他们不是中国人。"}
+    ],
+    "examples": [
+      {"en": "Is your mother a teacher?", "zh": "你妈妈是老师吗？"},
+      {"en": "They are not in the classroom.", "zh": "他们不在教室里。"},
+      {"en": "Yes, I am.", "zh": "是的，我是。"}
+    ],
+    "tips": ["be 动词口诀：我用 am，你用 are，is 连着他她它。", "回答一般疑问句时，问句里是 you，答语要换成 I 或 we。"]
+  },
+  {
+    "level": "primary",
+    "title": "介词 in、on、at 表示时间与地点",
+    "summary": "三个最常用的介词，按时间长短和空间大小区分使用。",
+    "sections": [
+      {"heading": "表示时间", "body": "in 用于较长时间段：in the morning、in May、in 2026、in summer。on 用于具体某一天或星期几：on Monday、on Children's Day、on the morning of May 1st。at 用于具体时刻和固定短语：at seven o'clock、at noon、at night。"},
+      {"heading": "表示地点", "body": "in 表示在较大的空间内部：in the classroom、in Beijing、in the box。on 表示在表面上或线旁：on the desk、on the wall、on the river。at 表示具体的地点或小地点：at the door、at school、at home。"}
+    ],
+    "examples": [
+      {"en": "We have a music class on Wednesday.", "zh": "我们星期三有一节音乐课。"},
+      {"en": "The picture is on the wall.", "zh": "那幅画在墙上。"},
+      {"en": "I get up at six in the morning.", "zh": "我早上六点起床。"}
+    ],
+    "tips": ["时间范围越大用 in，具体到某天用 on，具体到几点用 at。", "at home、at school 是固定搭配，不要写成 in home、in school。"]
+  },
+  {
+    "level": "junior",
+    "title": "一般过去时",
+    "summary": "表示过去某个时间发生的动作或存在的状态，重点在动词过去式的变化。",
+    "sections": [
+      {"heading": "构成与时间状语", "body": "一般过去时的动词用过去式：规则变化加 -ed（worked、played），以 e 结尾加 -d（lived），辅音字母加 y 结尾变 y 为 i 加 -ed（studied）；不规则变化需记忆（go → went、see → saw、buy → bought）。常与 yesterday、last week、two days ago、in 2020 等连用。"},
+      {"heading": "否定句和疑问句", "body": "实义动词的否定句用 did not + 动词原形，疑问句用 Did 开头。例如：She did not go to school yesterday. 她昨天没去上学。Did you see the film last night? 你昨晚看那部电影了吗？"},
+      {"heading": "be 动词的过去式", "body": "am / is 的过去式是 was，are 的过去式是 were。否定句直接在 was / were 后加 not：He wasn't at home last night. 一般疑问句把 was / were 提前：Were they happy? 他们高兴吗？"}
+    ],
+    "examples": [
+      {"en": "We visited the science museum last Saturday.", "zh": "上周六我们参观了科学博物馆。"},
+      {"en": "He did not finish his homework on time.", "zh": "他没有按时完成作业。"},
+      {"en": "Were you at school yesterday afternoon?", "zh": "你昨天下午在学校吗？"}
+    ],
+    "tips": ["用了 did 以后，后面的动词一定要还原成原形，这是最常见的错误。", "把不规则动词表分成每天 10 个的小组来记，比集中背诵更牢。"]
+  },
+  {
+    "level": "junior",
+    "title": "一般将来时",
+    "summary": "表示将来要发生的动作或计划，常见结构有 will do 和 be going to do。",
+    "sections": [
+      {"heading": "will 结构", "body": "will + 动词原形表示对将来的预测或临时决定，适用于各种人称。例如：It will be sunny tomorrow. 明天会是晴天。I will help you with the bags. 我来帮你拿包。否定句用 will not (won't)。"},
+      {"heading": "be going to 结构", "body": "be going to + 动词原形表示已经计划好的打算，或根据迹象判断即将发生的事。例如：We are going to have a picnic this Sunday. 这周日我们打算去野餐。Look at the clouds; it is going to rain. 看那些云，要下雨了。"},
+      {"heading": "其他表达", "body": "现在进行时也可以表示按计划即将发生的动作，常与 come、go、leave、arrive 等动词连用：My uncle is coming tomorrow. 我叔叔明天来。此外，there be 句型的将来时是 there will be 或 there is going to be。"}
+    ],
+    "examples": [
+      {"en": "She will go to Beijing next week.", "zh": "她下周要去北京。"},
+      {"en": "I am going to learn to play the guitar this term.", "zh": "这学期我打算学弹吉他。"},
+      {"en": "There will be a sports meeting next month.", "zh": "下个月将有一场运动会。"}
+    ],
+    "tips": ["if、when、as soon as 引导的时间或条件状语从句中，用一般现在时表示将来。", "there be 的将来时不能写成 there will have。"]
+  },
+  {
+    "level": "junior",
+    "title": "情态动词 can、may、must 的基本用法",
+    "summary": "情态动词后接动词原形，用来表达能力、许可、推测和义务。",
+    "sections": [
+      {"heading": "can 与 could", "body": "can 表示能力或许可：She can swim. 她会游泳。Can I use your pen? 我可以用你的笔吗？could 是 can 的过去式，也可以使请求更委婉：Could you help me, please?"},
+      {"heading": "may 与 might", "body": "may 表示许可或推测：May I come in? 我可以进来吗？He may be in the library. 他可能在图书馆。might 表示更不确定的推测：She might be late."},
+      {"heading": "must 与 have to", "body": "must 表示必须，强调说话人的主观要求：You must finish it today. must 的否定形式 mustn't 表示禁止：You mustn't play near the river. 表示“不必”要用 needn't 或 don't have to。have to 强调客观需要，且有人称和时态的变化。"}
+    ],
+    "examples": [
+      {"en": "You must wear a helmet when you ride a bike.", "zh": "你骑自行车时必须戴头盔。"},
+      {"en": "May I borrow your dictionary?", "zh": "我可以借用你的词典吗？"},
+      {"en": "You needn't worry about the test.", "zh": "你不必担心这次考试。"}
+    ],
+    "tips": ["must 开头的一般疑问句，肯定回答用 Yes, you must.，否定回答用 No, you needn't.。", "情态动词后面永远接动词原形，不能加 -s 或 -ed。"]
+  },
+  {
+    "level": "junior",
+    "title": "宾语从句",
+    "summary": "用一个句子作动词或介词的宾语，注意引导词、语序和时态三要素。",
+    "sections": [
+      {"heading": "引导词的选择", "body": "陈述句作宾语从句用 that 引导（口语中常省略）：He said (that) he was tired. 一般疑问句作宾语从句用 whether 或 if 引导：I wonder if he will come. 特殊疑问句保留原来的疑问词：Could you tell me where the station is?"},
+      {"heading": "陈述语序", "body": "宾语从句必须用陈述语序，即主语在前、谓语在后。错误：Could you tell me where is the station? 正确：Could you tell me where the station is? 这是中考高频考点。"},
+      {"heading": "时态呼应", "body": "主句是现在时，从句按实际需要选择时态；主句是过去时，从句一般用过去的某种时态。例如：He asked me what I was doing at that time. 但如果从句表示客观真理，仍用一般现在时：The teacher told us that the earth goes around the sun."}
+    ],
+    "examples": [
+      {"en": "I think that this book is very useful.", "zh": "我认为这本书很有用。"},
+      {"en": "Do you know when the train leaves?", "zh": "你知道火车什么时候出发吗？"},
+      {"en": "She asked me whether I liked the film.", "zh": "她问我是否喜欢那部电影。"}
+    ],
+    "tips": ["宾语从句中 whether 可以和 or not 连用，而 if 一般不与 or not 直接连用。", "否定转移：I think 后面的从句表示否定时，通常否定主句：I don't think he is right."]
+  },
+  {
+    "level": "junior",
+    "title": "现在完成时",
+    "summary": "表示过去发生的动作对现在造成的影响，或从过去持续到现在的状态。",
+    "sections": [
+      {"heading": "构成与基本用法", "body": "现在完成时的结构是 have / has + 过去分词。它强调过去与现在的联系：表示动作已经完成但对现在有影响，如 I have lost my key. 我把钥匙丢了（所以现在进不了门）；也表示从过去持续到现在的状态，常与 for、since 连用。"},
+      {"heading": "常见时间状语", "body": "already、yet、just、ever、never、before、so far、in the past few years 等常与现在完成时连用。例如：Have you ever been to Shanghai? 你去过上海吗？He has already finished his homework."},
+      {"heading": "与一般过去时的区别", "body": "一般过去时只陈述过去的事实，与 now 无关，常带 yesterday、last year、in 2019 等明确的过去时间；现在完成时不能与这些明确的过去时间连用。比较：I saw the film last week.（过去时）I have seen the film.（现在知道内容了）"}
+    ],
+    "examples": [
+      {"en": "I have lived in this city for ten years.", "zh": "我在这座城市住了十年了。"},
+      {"en": "She has already finished her homework.", "zh": "她已经完成了作业。"},
+      {"en": "Have you ever been to the Great Wall?", "zh": "你去过长城吗？"}
+    ],
+    "tips": ["since 后接时间点，for 后接时间段：since 2020 / for three years。", "have gone to 表示去了还没回来，have been to 表示去过已经回来。"]
+  },
+  {
+    "level": "junior",
+    "title": "被动语态（一般现在时与一般过去时）",
+    "summary": "当主语是动作的承受者时用被动语态，结构是 be + 过去分词。",
+    "sections": [
+      {"heading": "基本结构", "body": "一般现在时的被动语态是 am / is / are + 过去分词：English is taught in most schools. 一般过去时的被动语态是 was / were + 过去分词：The bridge was built in 1998. 动作的执行者可以用 by 引出：The book was written by Lu Xun."},
+      {"heading": "主动变被动的步骤", "body": "先找出主动句的宾语，把它变成被动句的主语；再把动词变成 be + 过去分词，注意 be 的时态和人称要与新主语一致；最后把原来的主语放到 by 后面（不重要时可省略）。例如：People speak English here. → English is spoken here."},
+      {"heading": "常用被动的情况", "body": "不知道或不必说明执行者时用被动语态，如 The window was broken. 窗户被打破了。一些动词短语变被动时介词不能丢：The children are well looked after. 孩子们得到了很好的照顾。"}
+    ],
+    "examples": [
+      {"en": "The classroom is cleaned every day.", "zh": "教室每天都被打扫。"},
+      {"en": "These trees were planted ten years ago.", "zh": "这些树是十年前种下的。"},
+      {"en": "This kind of bike is made in China.", "zh": "这种自行车是中国制造的。"}
+    ],
+    "tips": ["变被动时最容易漏掉 be 动词或写错 be 的时态，写完要检查。", "动词短语的介词要保留：be taken care of、be looked after。"]
+  },
+  {
+    "level": "junior",
+    "title": "动词不定式的基本用法",
+    "summary": "不定式 to do 可以作宾语、宾语补足语和目的状语。",
+    "sections": [
+      {"heading": "作宾语", "body": "很多动词后接不定式作宾语：want、hope、decide、plan、would like、agree、refuse 等。例如：I hope to see you soon. 我希望很快见到你。She decided to take part in the singing competition."},
+      {"heading": "作宾语补足语", "body": "ask、tell、want、encourage、warn 等动词后用 sb to do 结构：The teacher asked us to read the text aloud. 但 let、make、have、see、hear、watch 等词后用不带 to 的不定式：He made me laugh. 他让我笑了。help 后带不带 to 都可以。"},
+      {"heading": "作目的状语", "body": "不定式可以表示目的，相当于 in order to do：She got up early to catch the first bus. 她早起是为了赶上第一班车。否定形式是 in order not to do：He left quietly in order not to wake the baby."}
+    ],
+    "examples": [
+      {"en": "I want to learn to draw.", "zh": "我想学画画。"},
+      {"en": "The doctor advised him to rest at home.", "zh": "医生建议他在家休息。"},
+      {"en": "We went to the park to fly kites.", "zh": "我们去公园放风筝。"}
+    ],
+    "tips": ["forget、remember 后接 to do 表示动作还没做，接 doing 表示已经做过。", "make、let 后接动词原形，变被动时 to 要还原：He was made to work late."]
+  },
+  {
+    "level": "senior",
+    "title": "定语从句：关系代词与关系副词",
+    "summary": "用关系词把句子变成修饰名词的从句，关键是判断关系词在从句中充当什么成分。",
+    "sections": [
+      {"heading": "关系代词", "body": "先行词指人时用 who / whom / that，指物时用 which / that，表示所属关系用 whose。关系代词在从句中作主语或宾语。例如：The girl who is singing is my cousin. 正在唱歌的女孩是我表妹。The book that I bought yesterday is very useful."},
+      {"heading": "关系副词", "body": "先行词表示地点、时间、原因，且关系词在从句中作状语时，用 where / when / why。例如：This is the village where I grew up. 这是我长大的村子。I still remember the day when we first met."},
+      {"heading": "限制性与非限制性", "body": "限制性定语从句是先行词不可缺少的修饰成分，不用逗号隔开；非限制性定语从句用逗号隔开，起补充说明作用，不能用 that 引导。例如：My father, who is a doctor, works very hard. 我父亲是医生，他工作很努力。"}
+    ],
+    "examples": [
+      {"en": "The man who lives next door is a famous writer.", "zh": "住在隔壁的那个人是位著名作家。"},
+      {"en": "This is the school where my mother once studied.", "zh": "这就是我母亲曾经就读的学校。"},
+      {"en": "I will never forget the days when we studied together.", "zh": "我永远不会忘记我们一起学习的日子。"}
+    ],
+    "tips": ["判断用 which 还是 where，看关系词在从句中是否作状语：作状语用 where，作主语或宾语用 which / that。", "关系代词在从句中作宾语时可以省略，作主语时不能省略。"]
+  },
+  {
+    "level": "senior",
+    "title": "非谓语动词：doing 与 done 作定语和状语",
+    "summary": "现在分词表示主动或进行，过去分词表示被动或完成。",
+    "sections": [
+      {"heading": "作定语", "body": "doing 作定语表示主动、进行：the boy standing at the door 站在门口的那个男孩；done 作定语表示被动、完成：the book written by him 他写的那本书。单个分词放在名词前，分词短语放在名词后。"},
+      {"heading": "作状语", "body": "分词作状语时，其逻辑主语要与句子主语一致。doing 表示与主语是主动关系或与谓语同时发生：Walking along the street, I met an old friend. done 表示与主语是被动关系或动作已完成：Seen from the top of the hill, the city looks beautiful."},
+      {"heading": "完成式与独立主格", "body": "having done 表示该动作发生在谓语动作之前：Having finished his homework, he went out to play. 当分词有自己的主语时，构成独立主格结构：Weather permitting, we will have a picnic tomorrow."}
+    ],
+    "examples": [
+      {"en": "The girl sitting by the window is my deskmate.", "zh": "坐在窗边的女孩是我的同桌。"},
+      {"en": "Written in simple English, the book is easy to understand.", "zh": "这本书用简单英语写成，很容易理解。"},
+      {"en": "Having lived here for years, he knows the town well.", "zh": "在这里住了多年，他对这个镇子很熟悉。"}
+    ],
+    "tips": ["判断用 doing 还是 done，看句子主语与该动作是主动还是被动关系。", "分词作状语前可加 when、while、if 等连词，但不能再加主语和 be 动词。"]
+  },
+  {
+    "level": "senior",
+    "title": "状语从句的引导词与省略",
+    "summary": "按逻辑关系选择时间、条件、让步、原因等状语从句的引导词，并掌握省略结构。",
+    "sections": [
+      {"heading": "常见引导词", "body": "时间：when、while、as、before、after、since、until、as soon as；条件：if、unless、as long as；让步：although、though、even if、no matter how；原因：because、since、as；目的：so that、in order that；结果：so ... that、such ... that。"},
+      {"heading": "时态与主将从现", "body": "在时间、条件、让步状语从句中，用一般现在时表示将来，主句用一般将来时。例如：I will call you as soon as I arrive. 我一到就给你打电话。If it rains tomorrow, we will stay at home."},
+      {"heading": "状语从句的省略", "body": "当从句的主语与主句主语一致，且从句谓语含 be 动词时，可以省略从句的主语和 be。例如：When (he was) young, he lived in the countryside. Though (it was) tired, she kept working. 省略后要注意主从句的逻辑主语一致。"}
+    ],
+    "examples": [
+      {"en": "Although he was tired, he went on working.", "zh": "尽管他很累，他还是继续工作。"},
+      {"en": "You will miss the bus unless you hurry up.", "zh": "除非你快点，否则你会错过公交车。"},
+      {"en": "While reading, he took notes from time to time.", "zh": "读书时他时不时做笔记。"}
+    ],
+    "tips": ["although 和 but 不能同时使用；because 和 so 也不能同时使用。", "省略结构常见于 when、while、if、though、unless 之后，判断时要还原出主语和 be 动词。"]
+  },
+  {
+    "level": "senior",
+    "title": "虚拟语气：if 条件句",
+    "summary": "表示与事实相反或不太可能实现的假设，动词形式要按时间退一步。",
+    "sections": [
+      {"heading": "与现在事实相反", "body": "从句用一般过去时（be 动词一般用 were），主句用 would / could / might + 动词原形。例如：If I were you, I would accept the offer. 如果我是你，我会接受这个提议。If he had time, he would help us."},
+      {"heading": "与过去事实相反", "body": "从句用 had + 过去分词，主句用 would / could / might + have + 过去分词。例如：If you had come earlier, you would have met him. 如果你早来一点，就见到他了。"},
+      {"heading": "与将来事实相反", "body": "从句用 were to do 或 should do，主句用 would + 动词原形。例如：If it should rain tomorrow, the match would be put off. 万一明天下雨，比赛就会推迟。另外，if 可以省略，把 were、had、should 提前构成倒装：Were I you, I would not do that."}
+    ],
+    "examples": [
+      {"en": "If I knew his address, I would write to him.", "zh": "如果我知道他的地址，我就会给他写信。"},
+      {"en": "If she had studied harder, she would have passed the exam.", "zh": "如果她学习更努力些，她就通过考试了。"},
+      {"en": "Had I taken your advice, I would not be in trouble now.", "zh": "要是我当时听了你的建议，现在就不会有麻烦了。"}
+    ],
+    "tips": ["注意混合虚拟：从句指过去、主句指现在时，要分别用对应形式。", "虚拟条件句中，be 动词用 were 比 was 更正式，尤其在 If I were you 中。"]
+  },
+  {
+    "level": "senior",
+    "title": "倒装句",
+    "summary": "为了强调或出于语法需要，把谓语或助动词提到主语之前。",
+    "sections": [
+      {"heading": "完全倒装", "body": "当 here、there、now、then 等副词或表示地点的介词短语位于句首，且主语是名词时，谓语动词提到主语前。例如：Here comes the bus. 公交车来了。On the top of the hill stands an old tower. 山顶上矗立着一座古塔。"},
+      {"heading": "部分倒装", "body": "否定词或半否定词（never、seldom、hardly、not until、by no means）位于句首时，助动词提到主语前：Never have I seen such a beautiful sunset. 我从未见过这么美的日落。only 加状语位于句首时也用部分倒装：Only in this way can we solve the problem."},
+      {"heading": "so / neither 引导的倒装", "body": "表示前面所说的情况也适用于另一人时用 so / neither + 助动词 + 主语：He likes music, and so do I. 他喜欢音乐，我也是。She cannot swim, and neither can her sister. 注意与前一句的时态和人称保持一致。"}
+    ],
+    "examples": [
+      {"en": "Not until midnight did he finish his work.", "zh": "直到半夜他才完成工作。"},
+      {"en": "Only by working hard can you achieve your goal.", "zh": "只有努力工作你才能实现目标。"},
+      {"en": "So loudly did he shout that everyone turned to look at him.", "zh": "他喊得那么大声，所有人都转头看他。"}
+    ],
+    "tips": ["否定词提前时，从句里的否定词也会影响主句，如 Not until... did...。", "完全倒装中主语必须是名词，若主语是代词则不用倒装：Here it is."]
+  },
+  {
+    "level": "senior",
+    "title": "名词性从句：主语、表语与同位语从句",
+    "summary": "名词性从句在句中充当主语、表语或同位语，用 that、whether、what 等引导。",
+    "sections": [
+      {"heading": "主语从句", "body": "主语从句在句中作主语：What he said surprised us all. 他说的话让我们都很吃惊。That he passed the exam is true. 为避免头重脚轻，常用 it 作形式主语：It is important that everyone should attend the meeting."},
+      {"heading": "表语从句", "body": "表语从句位于系动词之后：The problem is that we do not have enough time. 问题是我们的时间不够。The reason why he was late is that he missed the bus. 注意 reason 后的表语从句用 that 引导，不用 because。"},
+      {"heading": "同位语从句", "body": "同位语从句跟在 news、fact、idea、hope、suggestion、promise 等抽象名词后，说明该名词的具体内容：The news that our team had won the game excited everyone. 同位语从句中的 that 不作成分，但不能省略。"}
+    ],
+    "examples": [
+      {"en": "Whether we will go camping depends on the weather.", "zh": "我们是否去露营取决于天气。"},
+      {"en": "It is a pity that you missed the concert.", "zh": "你错过了音乐会，真可惜。"},
+      {"en": "I have no idea when the meeting will begin.", "zh": "我不知道会议什么时候开始。"}
+    ],
+    "tips": ["that 在名词性从句中不作任何成分，只起连接作用；what 则要在从句中充当成分。", "同位语从句与定语从句的区别：同位语从句说明名词的内容，定语从句修饰限定名词。"]
+  },
+  {
+    "level": "senior",
+    "title": "情态动词表示推测",
+    "summary": "按可能性大小和时间的不同，用 must、may、might、can't 加不同动词形式表示推测。",
+    "sections": [
+      {"heading": "现在或将来的推测", "body": "must 表示很有把握的肯定推测：He must be at home now. 他现在一定在家。may / might 表示可能性较小：She may be in the classroom. can't 表示否定推测：It can't be Tom; he is in Beijing. 注意表示“一定不”用 can't，不用 mustn't。"},
+      {"heading": "对过去的推测", "body": "用情态动词加 have done：must have done 表示一定做过某事；may have done 表示可能做过；can't have done 表示不可能做过；should have done 表示本应该做而没有做；needn't have done 表示本不必做却做了。例如：You should have told me earlier."},
+      {"heading": "对正在进行的推测", "body": "用情态动词加 be doing：They must be playing basketball in the gym. 他们一定在体育馆打篮球。He can't be sleeping; the light is still on. 他不可能在睡觉，灯还亮着。"}
+    ],
+    "examples": [
+      {"en": "The light is on, so she must be at home.", "zh": "灯亮着，所以她一定在家。"},
+      {"en": "He can't have taken the money.", "zh": "他不可能拿了那笔钱。"},
+      {"en": "You should have asked the teacher for help.", "zh": "你本应该向老师求助的。"}
+    ],
+    "tips": ["must 表示推测时，否定句要用 can't，而不是 mustn't。", "should have done 含有责备或遗憾的意味，常出现在情景交际题中。"]
+  },
+  {
+    "level": "cet4",
+    "title": "非谓语动词的完成式与被动式",
+    "summary": "根据动作发生的时间先后和语态，选择 to have done、having done、to be done 等形式。",
+    "sections": [
+      {"heading": "完成式", "body": "to have done 表示不定式的动作发生在谓语动作之前：He seems to have known the truth. 他似乎早就知道真相了。having done 用于状语或宾语，强调先发生：Having finished the report, she went home. 完成报告后，她回家了。"},
+      {"heading": "被动式", "body": "to be done 表示不定式的被动意义：The problem remains to be solved. 这个问题有待解决。being done 表示正在被进行的动作：The building being repaired is our library. done 作状语或定语时本身就含被动意义：Given more time, we could do it better."},
+      {"heading": "完成被动式与否定式", "body": "having been done 表示被动且先于谓语发生：Having been warned several times, he still made the same mistake. 否定式把 not 放在最前面：Not knowing her address, I could not write to her. / He pretended not to have seen me."}
+    ],
+    "examples": [
+      {"en": "The book is said to have been translated into many languages.", "zh": "据说这本书已被翻译成多种语言。"},
+      {"en": "Having been told the news, she burst into tears.", "zh": "得知这个消息后，她哭了起来。"},
+      {"en": "There is nothing to worry about.", "zh": "没有什么可担心的。"}
+    ],
+    "tips": ["判断用完成式，看该动作是否先于谓语发生；判断用被动式，看逻辑主语是否承受该动作。", "不定式的被动式有时可换成主动形式表被动含义，如 The house is to let."]
+  },
+  {
+    "level": "cet4",
+    "title": "定语从句中的“介词 + which / whom”",
+    "summary": "当关系代词在从句中作介词宾语时，介词可以提前，形成介词加关系代词的结构。",
+    "sections": [
+      {"heading": "基本形式", "body": "介词后指物用 which，指人用 whom，不能再用 that 或 who。例如：The room in which we had the meeting is on the third floor. 我们开会的房间在三楼。The man with whom she worked is a famous scientist."},
+      {"heading": "介词的确定", "body": "介词由从句中的动词搭配、形容词搭配或先行词的习惯搭配决定。例如：The book on which I spent ten yuan is worth reading.（spend money on）The speed at which light travels is very high.（at the speed）"},
+      {"heading": "常见固定结构", "body": "some / many / most / all / both + of + which / whom 表示部分与整体关系：He has three brothers, two of whom are doctors. 关系副词可以换成介词加 which：where = in / at which，when = on / in which，why = for which。"}
+    ],
+    "examples": [
+      {"en": "This is the house in which he was born.", "zh": "这就是他出生的房子。"},
+      {"en": "The students, most of whom came from the countryside, worked very hard.", "zh": "这些学生大多来自农村，学习都很努力。"},
+      {"en": "The reason for which he was punished is still unknown.", "zh": "他受处罚的原因仍不清楚。"}
+    ],
+    "tips": ["介词提前后，只能用 which（指物）或 whom（指人），这是改错题的高频考点。", "看固定搭配时，要同时考虑从句谓语动词和先行词两方面的搭配。" ]
+  },
+  {
+    "level": "cet4",
+    "title": "强调句与 it 作形式主语",
+    "summary": "强调句用 It is ... that ... 突出某一成分，形式主语 it 则用来避免主语过长。",
+    "sections": [
+      {"heading": "强调句的基本结构", "body": "强调句的结构是 It is / was + 被强调部分 + that / who + 其余部分。被强调部分可以是主语、宾语或状语，但不能是谓语。例如：It was in the library that I met him. 我就是在图书馆遇到他的。强调人时可用 who：It was Tom who broke the window."},
+      {"heading": "判断与辨析", "body": "把 It is / was 和 that 去掉，句子仍然完整通顺，说明是强调句；如果不完整，则可能是 it 作形式主语或定语从句。例如：It is clear that he is right.（去掉后不完整，it 作形式主语）It was yesterday that he came back.（去掉后完整，是强调句）"},
+      {"heading": "it 作形式主语", "body": "当真正的主语是不定式、动名词或从句时，常用 it 作形式主语：It is necessary to protect the environment. / It is no use crying over spilt milk. / It is said that the company will move to Shanghai. 常见句型还有 It seems that...、It is likely that...、It takes sb some time to do sth。"}
+    ],
+    "examples": [
+      {"en": "It was his honesty that impressed us most.", "zh": "最让我们印象深刻的是他的诚实。"},
+      {"en": "It is not easy to learn a foreign language well.", "zh": "学好一门外语并不容易。"},
+      {"en": "It is reported that the bridge will open next month.", "zh": "据报道，这座桥将于下月通车。"}
+    ],
+    "tips": ["强调句中的 that 不能换成 which 或 where，这是常见错误。", "强调谓语要用 do / does / did 加动词原形：I do like the film."]
+  },
+  {
+    "level": "cet4",
+    "title": "虚拟语气的特殊句式",
+    "summary": "suggest、insist 等动词后的宾语从句以及 would rather、as if 等结构中的虚拟语气。",
+    "sections": [
+      {"heading": "表示建议、命令、要求", "body": "suggest、advise、propose、insist、demand、require、request、order 等动词后的宾语从句，以及相应名词后的表语或同位语从句，谓语用 (should) + 动词原形。例如：The doctor suggested that he (should) give up smoking. 注意 suggest 表示“表明”时不用虚拟：His face suggested that he was ill."},
+      {"heading": "would rather 与 it is time", "body": "would rather + 从句中，从句谓语用一般过去时表示现在或将来，用过去完成时表示过去：I would rather you came tomorrow. 在 It is (high) time 后的从句中，谓语用过去时或 should + 动词原形：It is time we went home."},
+      {"heading": "as if / as though 与 wish", "body": "as if 引导的从句表示与事实相反的假设时用虚拟语气：He talks as if he knew everything. wish 后的从句表示难以实现的愿望：I wish I had studied harder when I was young. 另外，but for 和 without 引出的短语也表示虚拟：But for your help, I would have failed."}
+    ],
+    "examples": [
+      {"en": "The manager demanded that the report (should) be finished by Friday.", "zh": "经理要求报告在周五前完成。"},
+      {"en": "I would rather you did not tell him the truth.", "zh": "我宁愿你没有告诉他真相。"},
+      {"en": "Without water, no living thing could survive.", "zh": "没有水，任何生物都无法生存。"}
+    ],
+    "tips": ["suggest、insist 有两种用法：表示“建议、坚持要求”时用虚拟语气，表示“表明、坚持认为”时用陈述语气。", "这类从句中的 should 可以省略，但动词必须保持原形，不能写成第三人称单数。" ]
+  },
+  {
+    "level": "cet4",
+    "title": "让步与对比：while、whereas、although 与 as 倒装",
+    "summary": "掌握表示让步和对比的连词，以及形容词、副词提前的 as 倒装结构。",
+    "sections": [
+      {"heading": "although 与 though", "body": "although 和 though 引导让步状语从句，表示“虽然”，主句前不能再加 but，但可以加 yet 或 still。though 还可以用于倒装和句末：Tired though he was, he kept working. 此外，though 可以作副词放在句末，意为“不过”。"},
+      {"heading": "while 与 whereas", "body": "while 可以表示对比：Some people prefer tea, while others prefer coffee. while 也可以表示时间“当……时”，或表示让步“虽然”。whereas 主要用于正式文体中的对比：He is careful, whereas his brother is careless. 使用时要注意上下文是时间、让步还是对比。"},
+      {"heading": "as 引导的让步倒装", "body": "as 表示“虽然”时要用倒装，把形容词、副词或动词原形放在 as 之前：Child as he is, he knows a lot. 注意句首的名词前不加冠词。Hard as he tried, he could not solve the problem. Try as she might, she could not open the door."}
+    ],
+    "examples": [
+      {"en": "Although the task was difficult, they finished it on time.", "zh": "虽然任务很难，他们还是按时完成了。"},
+      {"en": "While I understand your point, I still cannot agree with you.", "zh": "虽然我理解你的观点，我还是不能同意你。"},
+      {"en": "Young as he is, he has published three books.", "zh": "尽管他很年轻，他已经出版了三本书。"}
+    ],
+    "tips": ["although、though 与 but 不能连用，这是最常见的语法错误之一。", "as 倒装中，句首单数可数名词不加冠词，如 Child as he is，而不是 A child as he is。" ]
+  },
+  {
+    "level": "cet4",
+    "title": "主谓一致",
+    "summary": "谓语动词的数要与主语保持一致，注意集合名词、就近原则和特殊结构。",
+    "sections": [
+      {"heading": "语法一致与意义一致", "body": "主语是单数或不可数名词时谓语用单数，复数时用复数。集合名词 family、team、class 等表示整体时用单数，强调成员时用复数：My family is a big one. / My family are all fond of music. 学科名词 maths、physics 等虽然以 s 结尾，但作单数用。"},
+      {"heading": "就近原则与就远原则", "body": "either...or、neither...nor、not only...but also 以及 there be 句型中，谓语与离它最近的主语一致：Neither he nor his parents were at home. 而 as well as、together with、along with、with 连接并列主语时，谓语与前面的主语一致：The teacher, together with the students, is planting trees."},
+      {"heading": "其他特殊结构", "body": "many a + 单数名词用单数谓语；a number of + 复数名词用复数，the number of + 复数名词用单数；表示时间、金钱、距离的复数名词作为一个整体时用单数：Ten years is a long time. 不定式、动名词或从句作主语时，谓语用单数。"}
+    ],
+    "examples": [
+      {"en": "The number of students in our school is over two thousand.", "zh": "我们学校的学生人数超过两千。"},
+      {"en": "Not only the teacher but also the students are excited.", "zh": "不仅老师，学生们也很兴奋。"},
+      {"en": "Twenty dollars is not enough for the ticket.", "zh": "二十美元不够买这张票。"}
+    ],
+    "tips": ["判断主谓一致时，先去掉 with、together with 等插入成分，再找真正的主语。", "the number of 与 a number of 意思和谓语数都不同，要牢记。" ]
+  },
+  {
+    "level": "cet4",
+    "title": "长难句拆解：插入语、同位语与并列结构",
+    "summary": "面对长难句，先找主干，再识别插入语、同位语和并列结构。",
+    "sections": [
+      {"heading": "先找主干", "body": "拆解长句的第一步是找到主语和谓语。先划掉介词短语、从句和插入语，剩下的主谓结构就是句子的骨架。例如：The book that I borrowed from the library last week is very useful. 主干是 The book is very useful。"},
+      {"heading": "识别插入语与同位语", "body": "插入语常用逗号或破折号隔开，如 however、in fact、to be honest、I think 等，阅读时可以先跳过。同位语紧跟在名词后，用逗号或 that 引出，用来解释前面的名词：Mr. Wang, our English teacher, is from Shanghai. 冒号和破折号后的内容也常是同位语或解释说明。"},
+      {"heading": "处理并列结构", "body": "遇到 and、but、or、not only...but also、either...or 等，要找到并列的成分，判断它们是并列主语、并列谓语还是并列从句。例如：We should not only learn knowledge from books but also put it into practice. 并列的是两个动词短语。注意并列成分的形式要一致。"}
+    ],
+    "examples": [
+      {"en": "The idea that we can solve the problem by working together, I believe, is worth trying.", "zh": "我认为，我们可以通过合作解决问题的这个想法值得一试。"},
+      {"en": "He not only finished the task on time but also helped his classmates.", "zh": "他不仅按时完成了任务，还帮助了同学。"},
+      {"en": "Many students, especially those from rural areas, have difficulty using computers.", "zh": "许多学生，尤其是来自农村的学生，使用电脑有困难。"}
+    ],
+    "tips": ["阅读长句时，用括号或斜线标出从句和插入语，主干就清晰了。", "写作时避免一个句子中并列结构过多，过长时拆成两句更清楚。" ]
+  }
+]

@@ -1,0 +1,275 @@
+package httpapi
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"net"
+	"net/http"
+	"runtime/debug"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/kesry-mobile/snow-english/server/internal/auth"
+)
+
+// maxBodyBytes is the request body limit enforced by limitBody.
+const maxBodyBytes = 1 << 20 // 1 MiB
+
+type ctxKey int
+
+const (
+	userIDKey ctxKey = iota
+	requestIDKey
+)
+
+// userIDFrom returns the authenticated user id stored in the request context.
+func userIDFrom(r *http.Request) (int64, bool) {
+	id, ok := r.Context().Value(userIDKey).(int64)
+	return id, ok && id > 0
+}
+
+func requestIDFrom(ctx context.Context) string {
+	id, _ := ctx.Value(requestIDKey).(string)
+	return id
+}
+
+// statusRecorder captures the response status for logging.
+type statusRecorder struct {
+	http.ResponseWriter
+	status      int
+	wroteHeader bool
+}
+
+func (r *statusRecorder) WriteHeader(code int) {
+	if r.wroteHeader {
+		return
+	}
+	r.status = code
+	r.wroteHeader = true
+	r.ResponseWriter.WriteHeader(code)
+}
+
+func (r *statusRecorder) Write(b []byte) (int, error) {
+	if !r.wroteHeader {
+		r.WriteHeader(http.StatusOK)
+	}
+	return r.ResponseWriter.Write(b)
+}
+
+// middleware wraps the router with recover, request ID, logging, CORS and the
+// request body limit, in that order (outermost first).
+func (s *Server) middleware(next http.Handler) http.Handler {
+	return s.recoverer(s.requestID(s.logRequests(s.cors(s.limitBody(next)))))
+}
+
+// recoverer converts panics into a 500 JSON response and logs the stack.
+func (s *Server) recoverer(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		defer func() {
+			if rec := recover(); rec != nil {
+				s.log.Error("panic recovered",
+					"panic", fmt.Sprint(rec),
+					"method", r.Method,
+					"path", r.URL.Path,
+					"request_id", requestIDFrom(r.Context()),
+					"stack", string(debug.Stack()),
+				)
+				writeError(w, http.StatusInternalServerError, codeInternal, "服务器内部错误")
+			}
+		}()
+		next.ServeHTTP(w, r)
+	})
+}
+
+// requestID propagates a caller-supplied X-Request-ID or generates one.
+func (s *Server) requestID(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		id := r.Header.Get("X-Request-ID")
+		if !validRequestID(id) {
+			id = newRequestID()
+		}
+		w.Header().Set("X-Request-ID", id)
+		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), requestIDKey, id)))
+	})
+}
+
+// logRequests logs method, path, status, duration and request id. It never
+// logs Authorization headers, request bodies or tokens.
+func (s *Server) logRequests(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		start := time.Now()
+		rec := &statusRecorder{ResponseWriter: w, status: http.StatusOK}
+		next.ServeHTTP(rec, r)
+		s.log.Info("http request",
+			"method", r.Method,
+			"path", r.URL.Path,
+			"status", rec.status,
+			"duration_ms", time.Since(start).Milliseconds(),
+			"request_id", requestIDFrom(r.Context()),
+			"remote", clientIP(r),
+		)
+	})
+}
+
+// cors applies the SNOW_CORS_ORIGINS policy and answers preflight requests.
+func (s *Server) cors(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		origin := r.Header.Get("Origin")
+		if s.cfg.AllowsAnyOrigin() {
+			w.Header().Set("Access-Control-Allow-Origin", "*")
+			w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type")
+			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PATCH, OPTIONS")
+			w.Header().Set("Access-Control-Max-Age", "600")
+		} else if origin != "" && s.cfg.OriginAllowed(origin) {
+			w.Header().Set("Access-Control-Allow-Origin", origin)
+			w.Header().Add("Vary", "Origin")
+			w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type")
+			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PATCH, OPTIONS")
+			w.Header().Set("Access-Control-Max-Age", "600")
+		}
+		if r.Method == http.MethodOptions {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// limitBody caps the request body at 1 MiB.
+func (s *Server) limitBody(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Body != nil {
+			r.Body = http.MaxBytesReader(w, r.Body, maxBodyBytes)
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// requireAuth validates the Bearer JWT and stores the user id in the context.
+func (s *Server) requireAuth(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		header := r.Header.Get("Authorization")
+		const prefix = "Bearer "
+		if len(header) <= len(prefix) || !strings.EqualFold(header[:len(prefix)], prefix) {
+			writeError(w, http.StatusUnauthorized, codeUnauthorized, "缺少或无效的访问令牌")
+			return
+		}
+		token := strings.TrimSpace(header[len(prefix):])
+		userID, err := auth.ParseToken([]byte(s.cfg.JWTSecret), token)
+		if err != nil {
+			writeError(w, http.StatusUnauthorized, codeUnauthorized, "缺少或无效的访问令牌")
+			return
+		}
+		next(w, r.WithContext(context.WithValue(r.Context(), userIDKey, userID)))
+	}
+}
+
+// rateLimit applies the per-IP register/login budget.
+func (s *Server) rateLimit(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !s.limiter.allow(clientIP(r)) {
+			writeError(w, http.StatusTooManyRequests, codeRateLimited, "请求过于频繁，请稍后再试")
+			return
+		}
+		next(w, r)
+	}
+}
+
+// rateLimiter is a per-key token bucket refilling at `limit` tokens per minute.
+type rateLimiter struct {
+	mu      sync.Mutex
+	limit   int
+	buckets map[string]*bucket
+	now     func() time.Time
+}
+
+type bucket struct {
+	tokens float64
+	last   time.Time
+}
+
+func newRateLimiter(limit int) *rateLimiter {
+	return &rateLimiter{
+		limit:   limit,
+		buckets: make(map[string]*bucket),
+		now:     time.Now,
+	}
+}
+
+func (l *rateLimiter) allow(key string) bool {
+	if l == nil || l.limit <= 0 {
+		return true
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	now := l.now()
+	b, ok := l.buckets[key]
+	if !ok {
+		b = &bucket{tokens: float64(l.limit), last: now}
+		l.buckets[key] = b
+	}
+	elapsedMin := now.Sub(b.last).Minutes()
+	if elapsedMin > 0 {
+		b.tokens += elapsedMin * float64(l.limit)
+		if b.tokens > float64(l.limit) {
+			b.tokens = float64(l.limit)
+		}
+		b.last = now
+	}
+	if b.tokens < 1 {
+		return false
+	}
+	b.tokens--
+	if len(l.buckets) > 10000 {
+		l.cleanup(now)
+	}
+	return true
+}
+
+// cleanup drops buckets that have been idle for more than ten minutes.
+func (l *rateLimiter) cleanup(now time.Time) {
+	for k, b := range l.buckets {
+		if now.Sub(b.last) > 10*time.Minute {
+			delete(l.buckets, k)
+		}
+	}
+}
+
+// clientIP extracts the peer IP from RemoteAddr. Forwarded headers are
+// deliberately ignored so clients cannot spoof the rate-limit key.
+func clientIP(r *http.Request) string {
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		return r.RemoteAddr
+	}
+	return host
+}
+
+func validRequestID(id string) bool {
+	if len(id) == 0 || len(id) > 64 {
+		return false
+	}
+	for _, c := range id {
+		switch {
+		case c >= 'a' && c <= 'z', c >= 'A' && c <= 'Z', c >= '0' && c <= '9', c == '-', c == '_', c == '.':
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+func newRequestID() string {
+	buf := make([]byte, 12)
+	if _, err := rand.Read(buf); err != nil {
+		return fmt.Sprintf("req-%d", time.Now().UnixNano())
+	}
+	return hex.EncodeToString(buf)
+}
+
+// errUnauthorized is used internally when the authenticated user vanished.
+var errUnauthorized = errors.New("unauthorized")

@@ -1,0 +1,7 @@
+[
+  {"code": "primary", "name": "小学核心词", "description": "小学阶段高频基础单词", "level": "primary", "sortOrder": 1},
+  {"code": "junior", "name": "初中核心词", "description": "初中阶段核心词汇", "level": "junior", "sortOrder": 2},
+  {"code": "senior", "name": "高中核心词", "description": "高中阶段核心词汇", "level": "senior", "sortOrder": 3},
+  {"code": "cet4", "name": "CET-4 核心词", "description": "大学英语四级核心词汇", "level": "cet4", "sortOrder": 4},
+  {"code": "phrases", "name": "常用短语", "description": "日常与考试高频短语", "level": "phrase", "sortOrder": 5}
+]
