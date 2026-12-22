@@ -324,7 +324,6 @@ func TestWorkerEnqueueEmptyUsesWordbookRows(t *testing.T) {
 
 func TestWorkerDeduplicatesQueuedWords(t *testing.T) {
 	st := newEnrichStore(t)
-	ctx := context.Background()
 	alice := createUser(t, st, "alice")
 	addWordbook(t, st, alice.ID, model.WordbookInput{ClientID: "c1", Word: "zephyr", Source: "extension"})
 
