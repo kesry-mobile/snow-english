@@ -469,12 +469,8 @@ func TestAdminOverviewCounts(t *testing.T) {
 	bob := env.register("bob", "Bob")
 	env.register("carol", "Carol")
 
-	// Disable bob.
-	resp := env.do(http.MethodPatch, idPath("/api/v1/admin/users/", bob.User.ID), admin.Token, map[string]any{"status": "disabled"})
-	assertStatus(t, resp, http.StatusOK)
-
 	// alice: wordbook 2, one article passage with two sentences, today's check-in.
-	resp = env.do(http.MethodPost, "/api/v1/wordbook/sync", alice.Token, map[string]any{"items": []any{
+	resp := env.do(http.MethodPost, "/api/v1/wordbook/sync", alice.Token, map[string]any{"items": []any{
 		map[string]any{"clientId": "a-w1", "word": "abandon", "translation": "放弃", "source": "extension"},
 		map[string]any{"clientId": "a-w2", "word": "ability", "translation": "能力", "source": "extension"},
 	}})
@@ -500,6 +496,10 @@ func TestAdminOverviewCounts(t *testing.T) {
 	}})
 	assertStatus(t, resp, http.StatusOK)
 	resp = env.do(http.MethodPost, "/api/v1/checkins", bob.Token, map[string]any{"date": yesterday, "learnedCount": 2})
+	assertStatus(t, resp, http.StatusOK)
+
+	// Disable bob after his data has been created (disabled users' tokens are rejected).
+	resp = env.do(http.MethodPatch, idPath("/api/v1/admin/users/", bob.User.ID), admin.Token, map[string]any{"status": "disabled"})
 	assertStatus(t, resp, http.StatusOK)
 
 	resp = env.do(http.MethodGet, "/api/v1/admin/overview", admin.Token, nil)
