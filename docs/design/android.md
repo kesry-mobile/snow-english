@@ -229,3 +229,9 @@ data class SrsState(
 - [ ] 三端 API DTO 与 `docs/api.md` 字段一致。
 - [ ] 首次启动可配置服务器地址并登录。
 - [ ] 设置页可检查更新并下载最新 APK。
+
+## 11. 学习导航、默写与 TTS（v0.4.0）
+
+- **TTS**：`AndroidManifest.xml` 增加 `<queries><intent><action android:name="android.intent.action.TTS_SERVICE"/></intent></queries>`；`TtsManager` 在引擎初始化完成前缓存待朗读文本，初始化成功后设置 `AudioAttributes(USAGE_MEDIA, CONTENT_TYPE_SPEECH)`、优先 `Locale.US` 失败回退 `Locale.ENGLISH`，再播放缓存文本并应用语速。
+- **上一个 / 下一个**：`StudyViewModel` 维护已浏览历史；"上一个"回到上一张（当前未完成卡放回队首），"下一个"跳过当前进入下一张或结束会话；跳过不计入 learned/reviewed/correct/wrong；已评价词回看时避免重复提交。
+- **默写弹窗**：会话内维护 `spelledIds`；当前词未拼写时，点击"已记住"或"下一个"先弹出默写对话框（显示中文释义/词性，输入英文单词，忽略大小写）；拼写正确后记录并继续原动作，错误提示重试，取消不动作；已拼写过不再弹窗。
