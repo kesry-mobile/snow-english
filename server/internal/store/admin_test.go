@@ -270,7 +270,7 @@ func TestAdminWordCRUDAndSoftDelete(t *testing.T) {
 		t.Fatalf("CreateAdminWord: %v", err)
 	}
 	if created.ID <= 0 || created.Source != model.SourceAdmin || created.Deleted || created.Version != "v9" ||
-		created.UpdatedAt != t2 || created.CreatedAt != t2 {
+		created.UpdatedAt != t2 {
 		t.Fatalf("unexpected created word: %+v", created)
 	}
 	if _, err := st.CreateAdminWord(ctx, zebra, "v9", t2); !errors.Is(err, store.ErrConflict) {
@@ -295,8 +295,16 @@ func TestAdminWordCRUDAndSoftDelete(t *testing.T) {
 		t.Fatalf("UpdateAdminWord: %v", err)
 	}
 	if updated.Definitions[0].Meaning != "斑马（更新）" || updated.Difficulty != 3 || updated.Version != "v10" ||
-		updated.UpdatedAt != t3 || updated.CreatedAt != t2 || updated.Source != model.SourceAdmin || updated.ID != created.ID {
+		updated.UpdatedAt != t3 || updated.Source != model.SourceAdmin || updated.ID != created.ID {
 		t.Fatalf("unexpected updated word: %+v", updated)
+	}
+	// created_at is preserved by an update (AdminWord does not expose it).
+	var createdAt string
+	if err := st.DB().QueryRowContext(ctx, `SELECT created_at FROM words WHERE id = ?`, created.ID).Scan(&createdAt); err != nil {
+		t.Fatalf("select created_at: %v", err)
+	}
+	if createdAt != t2 {
+		t.Fatalf("created_at = %q, want %q (preserved on update)", createdAt, t2)
 	}
 	// Renaming into an existing key conflicts.
 	rename := zebraV2

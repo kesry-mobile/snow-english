@@ -920,7 +920,7 @@ func TestAdminSubmissionsManagement(t *testing.T) {
 		t.Fatalf("admin passages = %d items, nextCursor=%q", len(passages.Items), passages.NextCursor)
 	}
 	bobItem, aliceItem := passages.Items[0], passages.Items[1]
-	if bobItem.ID != bobPassageID || bobItem.UserID != bob.ID || bobItem.Username != "bob" || bobItem.Kind != "article" ||
+	if bobItem.ID != bobPassageID || bobItem.UserID != bob.User.ID || bobItem.Username != "bob" || bobItem.Kind != "article" ||
 		bobItem.Title != "Bob Article" || bobItem.SourceURL != "https://example.com/bob" ||
 		bobItem.SentenceCount != 2 || bobItem.WordCount <= 0 || !strings.Contains(bobItem.Preview, "Bob first sentence") {
 		t.Fatalf("unexpected bob admin passage: %+v", bobItem)
@@ -1000,7 +1000,7 @@ func TestAdminSubmissionsManagement(t *testing.T) {
 		t.Fatalf("admin wordbook = %d items, nextCursor=%q", len(wb.Items), wb.NextCursor)
 	}
 	bobWb, aliceWb := wb.Items[0], wb.Items[1]
-	if bobWb.ID != bobWbID || bobWb.UserID != bob.ID || bobWb.Username != "bob" || bobWb.Word != "ability" ||
+	if bobWb.ID != bobWbID || bobWb.UserID != bob.User.ID || bobWb.Username != "bob" || bobWb.Word != "ability" ||
 		bobWb.Translation != "能力" || bobWb.Source != "extension" || bobWb.Status != "new" {
 		t.Fatalf("unexpected bob admin wordbook item: %+v", bobWb)
 	}
