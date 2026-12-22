@@ -22,6 +22,8 @@ const (
 	DefaultLogLevel  = "info"
 	// DefaultRegistrationMode keeps the historical open-registration behavior.
 	DefaultRegistrationMode = "open"
+	// DefaultEnrich enables the background word-translation enrichment.
+	DefaultEnrich = true
 )
 
 // Config is the fully resolved server configuration.
@@ -54,6 +56,9 @@ type Config struct {
 	// app_settings.registration_mode when it does not exist yet
 	// (SNOW_REGISTRATION_MODE: open/approval/closed).
 	RegistrationMode string
+	// Enrich enables the background wordbook translation enrichment worker
+	// (SNOW_ENRICH, default true).
+	Enrich bool
 }
 
 // Load reads configuration from the process environment.
@@ -73,6 +78,7 @@ func FromEnv(getenv func(string) string) (*Config, error) {
 		LoginRate:   DefaultLoginRate,
 		LogLevel:    DefaultLogLevel,
 		RegistrationMode: DefaultRegistrationMode,
+		Enrich:      DefaultEnrich,
 	}
 
 	if v := strings.TrimSpace(getenv("SNOW_ADDR")); v != "" {
@@ -138,6 +144,13 @@ func FromEnv(getenv func(string) string) (*Config, error) {
 		default:
 			return nil, fmt.Errorf("invalid SNOW_REGISTRATION_MODE %q: must be open, approval or closed", v)
 		}
+	}
+	if v := strings.TrimSpace(getenv("SNOW_ENRICH")); v != "" {
+		enrich, err := strconv.ParseBool(v)
+		if err != nil {
+			return nil, fmt.Errorf("invalid SNOW_ENRICH %q: %w", v, err)
+		}
+		cfg.Enrich = enrich
 	}
 	return cfg, nil
 }

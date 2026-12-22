@@ -32,7 +32,7 @@
   - `open`：创建 `active` 用户，返回 201 `{token, user}`（保持原行为）；
   - `approval`：创建 `pending` 用户，返回 201 `{pending:true, user}`（无 token）；管理员审核后用户才能登录；
   - `closed`：返回 403 `REGISTRATION_CLOSED`（"注册已关闭，请联系管理员"）。
-- 管理员引导：环境变量 `SNOW_ADMIN_USERNAME` + `SNOW_ADMIN_PASSWORD`：
+- 管理员引导（v0.4.0）：不存在管理员时，若环境变量 `SNOW_ADMIN_USERNAME` + `SNOW_ADMIN_PASSWORD` 提供则使用；否则自动创建 `admin` + 随机密码并输出到控制台（仅首次）。环境变量方式：
   - 用户不存在 → 创建 `role=admin,status=active`；
   - 已存在 → 确保 `role=admin,status=active`（不重置密码）；
   - 日志只打印用户名，不打印密码。

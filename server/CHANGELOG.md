@@ -3,6 +3,21 @@
 All notable changes to the Snow English server are documented here.
 Format based on [Keep a Changelog](https://keepachangelog.com/); versioning follows [SemVer](https://semver.org/).
 
+## [0.4.0] - 2026-12-22
+
+### Added
+
+- First-start admin bootstrap: when no `role=admin` account exists, `SNOW_ADMIN_USERNAME` + `SNOW_ADMIN_PASSWORD` still create (or promote) that account with only the username logged; when they are not configured, a default `admin` account is created with a random 24-character URL-safe password (`crypto/rand`) and the credentials are printed once to stdout (`首次启动已创建管理员账号 username=admin password=...`). Later starts never reset the password or print it; when a non-admin account named `admin` already exists it is promoted and receives the generated password so the printed credentials work.
+- Word translation enrichment: new `word_translations` cache table (schema migration version 5) and new `internal/dict` package that looks words up through the Youdao jsonapi endpoint (`ec.word[0].trs[].tr[].l.i[]` joined into the translation, `ec.word[0].ukphone` / `usphone` as phonetics) with MyMemory (`langpair=en|zh-CN`) as the fallback.
+- Background enrichment worker (`internal/enrich`): de-duplicated queue, 2 concurrent lookups, graceful shutdown, injectable lookup for tests. It runs on startup (backfill of wordbook words with an empty translation), and `POST /passages/sync` enqueues the passage's words that still have an empty wordbook translation after auto-collection. Enqueueing only touches the database, so sync responses never wait for a dictionary lookup.
+- Successful lookups are cached in `word_translations` and fill the empty `wordbook.translation` / `wordbook.phonetic` fields of every matching row (case-insensitive, phonetics formatted as `/.../`, UK phone preferred then US phone); non-empty fields are never overwritten. Failures are only logged and retried on the next startup or the next enqueue.
+- `SNOW_ENRICH` (default `true`) enables or disables the enrichment worker.
+
+### Changed
+
+- `SNOW_ADMIN_USERNAME` / `SNOW_ADMIN_PASSWORD` are now optional overrides for the first-start admin; when both are unset a random-password `admin` account is created instead.
+- `server/VERSION` bumped to `0.4.0`.
+
 ## [0.3.0] - 2026-12-22
 
 ### Added

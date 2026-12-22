@@ -14,6 +14,7 @@
 | [design/extension.md](design/extension.md) | 浏览器扩展详细设计 |
 | [design/passage-analysis.md](design/passage-analysis.md) | 整句/整篇文章分析：语法、句子、单词与例句（v0.2.0） |
 | [design/admin-ui.md](design/admin-ui.md) | 管理后台：多用户、角色状态、注册控制、内容与提交管理（v0.3.0） |
+| [design/enrichment-bootstrap.md](design/enrichment-bootstrap.md) | 首次启动管理员与单词释义补全（v0.4.0） |
 | [design/auto-save-priority.md](design/auto-save-priority.md) | 自动保存、重复统计、priority 与"已记住"（v0.3.0） |
 
 ## 阅读顺序

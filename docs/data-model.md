@@ -262,3 +262,16 @@ erDiagram
 3. **内容版本**：`words.version`、`grammar_points.version` 与 `word_packs.version` 在种子导入时统一设为内容版本（如 `2026-12-22.1`）。
 4. **删除**：v0.1.0 不做物理删除同步；单词本状态用 `mastered` 表示掌握。
 5. **打卡连续天数**：由 `checkins` 按日期倒序计算，允许"今天未打卡但昨天打过"时连续天数仍保留。
+
+### word_translations（v0.4.0）
+
+全局词典缓存（不包含用户内容），用于补全单词本中空释义/空音标。
+
+| 字段 | 类型 | 约束 | 说明 |
+| --- | --- | --- | --- |
+| word | TEXT | PK | 归一化小写单词 |
+| translation | TEXT | NOT NULL | 中文释义 |
+| phonetic_uk | TEXT | NOT NULL DEFAULT '' | 英式音标 |
+| phonetic_us | TEXT | NOT NULL DEFAULT '' | 美式音标 |
+| source | TEXT | NOT NULL | `youdao` / `mymemory` |
+| updated_at | TEXT | NOT NULL | |

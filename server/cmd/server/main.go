@@ -16,6 +16,7 @@ import (
 
 	"github.com/kesry-mobile/snow-english/server/internal/bootstrap"
 	"github.com/kesry-mobile/snow-english/server/internal/config"
+	"github.com/kesry-mobile/snow-english/server/internal/enrich"
 	"github.com/kesry-mobile/snow-english/server/internal/httpapi"
 	"github.com/kesry-mobile/snow-english/server/internal/seed"
 	"github.com/kesry-mobile/snow-english/server/internal/store"
@@ -84,7 +85,7 @@ func run(cfg *config.Config, logger *slog.Logger) error {
 	}
 
 	bootCtx := context.Background()
-	if err := bootstrap.EnsureAdmin(bootCtx, st, cfg.AdminUsername, cfg.AdminPassword, logger); err != nil {
+	if err := bootstrap.EnsureAdmin(bootCtx, st, cfg.AdminUsername, cfg.AdminPassword, logger, os.Stdout); err != nil {
 		return fmt.Errorf("bootstrap admin: %w", err)
 	}
 	inserted, err := bootstrap.InitRegistrationMode(bootCtx, st, cfg.RegistrationMode)
@@ -95,14 +96,31 @@ func run(cfg *config.Config, logger *slog.Logger) error {
 		logger.Info("registration mode initialized", "mode", cfg.RegistrationMode)
 	}
 
-	handler := httpapi.New(httpapi.Options{
+	// Background wordbook translation enrichment. Enqueueing never blocks
+	// request handling; the worker fills missing translations from the online
+	// dictionary and caches them in word_translations.
+	var enricher *enrich.Worker
+	if cfg.Enrich {
+		enricher = enrich.New(enrich.Options{Store: st, Logger: logger})
+		enricher.Start()
+		defer enricher.Close()
+		if err := enricher.Backfill(bootCtx); err != nil {
+			logger.Warn("enrich backfill failed", "error", err)
+		}
+	}
+
+	opts := httpapi.Options{
 		Store:   st,
 		Config:  cfg,
 		Logger:  logger,
 		Version: version,
 		Commit:  commit,
 		BuiltAt: buildTime,
-	})
+	}
+	if enricher != nil {
+		opts.Enrich = enricher
+	}
+	handler := httpapi.New(opts)
 
 	srv := &http.Server{
 		Addr:              cfg.Addr,

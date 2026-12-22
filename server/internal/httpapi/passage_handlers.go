@@ -318,6 +318,13 @@ func (s *Server) handlePassageSync(w http.ResponseWriter, r *http.Request) {
 			s.internalError(w, r, err)
 			return
 		}
+		// Newly auto-collected words (and any passage word still missing a
+		// translation) are queued for background enrichment. Enqueueing only
+		// touches the database, so the sync response is never delayed by a
+		// dictionary lookup.
+		if s.enrich != nil && p.collect {
+			s.enrich.EnqueueEmpty(ctx, user.ID, passageUniqueWords(p.sentences))
+		}
 		accepted++
 		results = append(results, item)
 	}

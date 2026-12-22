@@ -190,6 +190,14 @@ var schemaStatements = []string{
 		value TEXT NOT NULL,
 		updated_at TEXT NOT NULL
 	)`,
+	`CREATE TABLE IF NOT EXISTS word_translations (
+		word TEXT PRIMARY KEY,
+		translation TEXT NOT NULL,
+		phonetic_uk TEXT NOT NULL DEFAULT '',
+		phonetic_us TEXT NOT NULL DEFAULT '',
+		source TEXT NOT NULL,
+		updated_at TEXT NOT NULL
+	)`,
 	`CREATE TABLE IF NOT EXISTS passages (
 		id INTEGER PRIMARY KEY AUTOINCREMENT,
 		user_id INTEGER NOT NULL REFERENCES users(id),
@@ -278,7 +286,7 @@ func (s *Store) migrate(ctx context.Context) error {
 		return fmt.Errorf("migrate create text_hash index: %w", err)
 	}
 	now := time.Now().UTC().Format(time.RFC3339)
-	for _, version := range []int{1, 2, 3, 4} {
+	for _, version := range []int{1, 2, 3, 4, 5} {
 		if _, err := s.db.ExecContext(ctx, `INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES(?, ?)`, version, now); err != nil {
 			return fmt.Errorf("record migration %d: %w", version, err)
 		}

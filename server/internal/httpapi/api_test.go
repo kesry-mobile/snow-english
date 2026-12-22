@@ -23,7 +23,7 @@ import (
 )
 
 const (
-	testVersion = "0.3.0"
+	testVersion = "0.4.0"
 	testCommit  = "abc1234"
 	testBuiltAt = "2026-12-22T00:00:00Z"
 	// testPassword satisfies the 8-128 character policy.
@@ -64,6 +64,12 @@ type apiResponse struct {
 }
 
 func newTestEnv(t *testing.T, mutate func(*config.Config)) *testEnv {
+	return newTestEnvWithOptions(t, mutate, nil)
+}
+
+// newTestEnvWithOptions is newTestEnv with a hook to adjust the httpapi
+// Options (for example to inject an Enricher).
+func newTestEnvWithOptions(t *testing.T, mutate func(*config.Config), mutateOpts func(*httpapi.Options)) *testEnv {
 	t.Helper()
 	st, err := store.Open(filepath.Join(t.TempDir(), "snow-test.db"))
 	if err != nil {
@@ -89,14 +95,18 @@ func newTestEnv(t *testing.T, mutate func(*config.Config)) *testEnv {
 	if mutate != nil {
 		mutate(cfg)
 	}
-	handler := httpapi.New(httpapi.Options{
+	opts := httpapi.Options{
 		Store:   st,
 		Config:  cfg,
 		Logger:  slog.New(slog.NewTextHandler(io.Discard, nil)),
 		Version: testVersion,
 		Commit:  testCommit,
 		BuiltAt: testBuiltAt,
-	})
+	}
+	if mutateOpts != nil {
+		mutateOpts(&opts)
+	}
+	handler := httpapi.New(opts)
 	ts := httptest.NewServer(handler)
 	t.Cleanup(ts.Close)
 	return &testEnv{t: t, server: ts, store: st, cfg: cfg}

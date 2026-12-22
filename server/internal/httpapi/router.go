@@ -26,6 +26,16 @@ type Options struct {
 	Version string
 	Commit  string
 	BuiltAt string
+	// Enrich queues words whose wordbook entry has no translation yet. It is
+	// optional: when nil (for example when SNOW_ENRICH=false) nothing is
+	// enqueued.
+	Enrich Enricher
+}
+
+// Enricher queues words that need a dictionary translation. Implementations
+// must not block the caller on network work.
+type Enricher interface {
+	EnqueueEmpty(ctx context.Context, userID int64, words []string)
 }
 
 // Server holds the dependencies of the HTTP handlers.
@@ -37,6 +47,7 @@ type Server struct {
 	commit  string
 	builtAt string
 	limiter *rateLimiter
+	enrich  Enricher
 }
 
 // New builds the fully wrapped HTTP handler.
@@ -63,6 +74,7 @@ func New(opts Options) http.Handler {
 		commit:  opts.Commit,
 		builtAt: opts.BuiltAt,
 		limiter: newRateLimiter(opts.Config.LoginRate),
+		enrich:  opts.Enrich,
 	}
 	return s.middleware(s.routes())
 }

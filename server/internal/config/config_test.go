@@ -42,6 +42,9 @@ func TestDefaults(t *testing.T) {
 	if cfg.AdminUsername != "" || cfg.AdminPassword != "" {
 		t.Errorf("admin bootstrap credentials should be empty by default: %q/%q", cfg.AdminUsername, cfg.AdminPassword)
 	}
+	if !cfg.Enrich {
+		t.Errorf("Enrich = false, want true by default")
+	}
 	if !cfg.GeneratedSecret {
 		t.Errorf("GeneratedSecret = false, want true when SNOW_JWT_SECRET is unset")
 	}
@@ -77,6 +80,7 @@ func TestOverrides(t *testing.T) {
 		"SNOW_ADMIN_USERNAME":   "root_admin",
 		"SNOW_ADMIN_PASSWORD":   "{{SECRET_srr2x3ab}}",
 		"SNOW_REGISTRATION_MODE": "approval",
+		"SNOW_ENRICH":            "false",
 	}))
 	if err != nil {
 		t.Fatalf("FromEnv: %v", err)
@@ -111,6 +115,9 @@ func TestOverrides(t *testing.T) {
 	if cfg.RegistrationMode != "approval" {
 		t.Errorf("RegistrationMode = %q, want approval", cfg.RegistrationMode)
 	}
+	if cfg.Enrich {
+		t.Errorf("Enrich = true, want false")
+	}
 }
 
 func TestInvalidValues(t *testing.T) {
@@ -123,6 +130,7 @@ func TestInvalidValues(t *testing.T) {
 		"negative rate":  {"SNOW_LOGIN_RATE": "-1"},
 		"bad log level":  {"SNOW_LOG_LEVEL": "trace"},
 		"bad registration mode": {"SNOW_REGISTRATION_MODE": "invite"},
+		"bad enrich":            {"SNOW_ENRICH": "maybe"},
 		"admin username without password": {"SNOW_ADMIN_USERNAME": "root_admin"},
 		"admin password without username": {"SNOW_ADMIN_PASSWORD": "{{SECRET_srr2x3ab}}"},
 	}
