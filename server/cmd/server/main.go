@@ -14,6 +14,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/kesry-mobile/snow-english/server/internal/bootstrap"
 	"github.com/kesry-mobile/snow-english/server/internal/config"
 	"github.com/kesry-mobile/snow-english/server/internal/httpapi"
 	"github.com/kesry-mobile/snow-english/server/internal/seed"
@@ -80,6 +81,18 @@ func run(cfg *config.Config, logger *slog.Logger) error {
 			return fmt.Errorf("seed content: %w", err)
 		}
 		logger.Info("seed content ready")
+	}
+
+	bootCtx := context.Background()
+	if err := bootstrap.EnsureAdmin(bootCtx, st, cfg.AdminUsername, cfg.AdminPassword, logger); err != nil {
+		return fmt.Errorf("bootstrap admin: %w", err)
+	}
+	inserted, err := bootstrap.InitRegistrationMode(bootCtx, st, cfg.RegistrationMode)
+	if err != nil {
+		return fmt.Errorf("init registration mode: %w", err)
+	}
+	if inserted {
+		logger.Info("registration mode initialized", "mode", cfg.RegistrationMode)
 	}
 
 	handler := httpapi.New(httpapi.Options{

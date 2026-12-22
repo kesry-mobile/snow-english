@@ -11,7 +11,7 @@ import (
 	"github.com/kesry-mobile/snow-english/server/internal/model"
 )
 
-const wordColumns = `id, pack_code, headword, COALESCE(phonetic_uk, ''), COALESCE(phonetic_us, ''), COALESCE(part_of_speech, ''), definitions_json, phrases_json, tags_json, difficulty, COALESCE(audio_url, ''), version, updated_at`
+const wordColumns = `id, pack_code, headword, COALESCE(phonetic_uk, ''), COALESCE(phonetic_us, ''), COALESCE(part_of_speech, ''), definitions_json, phrases_json, tags_json, difficulty, COALESCE(audio_url, ''), version, updated_at, COALESCE(source, 'seed'), COALESCE(deleted, 0)`
 
 const packColumns = `code, name, description, level, version, sort_order, updated_at`
 
@@ -46,12 +46,14 @@ func scanWord(sc interface{ Scan(...any) error }) (model.Word, error) {
 	var (
 		w                      model.Word
 		defs, phrases, tagsRaw string
+		deleted                int
 	)
 	err := sc.Scan(&w.ID, &w.PackCode, &w.Headword, &w.PhoneticUk, &w.PhoneticUs, &w.PartOfSpeech,
-		&defs, &phrases, &tagsRaw, &w.Difficulty, &w.AudioURL, &w.Version, &w.UpdatedAt)
+		&defs, &phrases, &tagsRaw, &w.Difficulty, &w.AudioURL, &w.Version, &w.UpdatedAt, &w.Source, &deleted)
 	if err != nil {
 		return model.Word{}, err
 	}
+	w.Deleted = deleted != 0
 	w.Definitions = decodeJSON(defs, []model.Definition{})
 	w.Phrases = decodeJSON(phrases, []model.Phrase{})
 	w.Tags = decodeJSON(tagsRaw, []string{})
@@ -62,7 +64,7 @@ func scanWord(sc interface{ Scan(...any) error }) (model.Word, error) {
 func (s *Store) ListPacks(ctx context.Context) ([]model.WordPack, error) {
 	rows, err := s.db.QueryContext(ctx,
 		`SELECT p.code, p.name, p.description, p.level, p.version, p.sort_order, p.updated_at,
-			(SELECT COUNT(*) FROM words w WHERE w.pack_code = p.code)
+			(SELECT COUNT(*) FROM words w WHERE w.pack_code = p.code AND w.deleted = 0)
 		FROM word_packs p ORDER BY p.sort_order ASC, p.code ASC`)
 	if err != nil {
 		return nil, fmt.Errorf("list packs: %w", err)
@@ -129,16 +131,18 @@ func (s *Store) UpsertPack(ctx context.Context, p model.WordPack) error {
 	return nil
 }
 
-// UpsertWord inserts a word or updates it when (pack_code, headword) already
-// exists. created_at is preserved on update.
+// UpsertWord inserts a seed word or updates it when (pack_code, headword)
+// already exists. created_at is preserved on update. Rows created or edited in
+// the admin UI (source = 'admin') are never overwritten, and soft-deleted seed
+// rows (deleted = 1) are not restored.
 func (s *Store) UpsertWord(ctx context.Context, w model.Word) error {
 	updatedAt := w.UpdatedAt
 	if updatedAt == "" {
 		updatedAt = model.Now()
 	}
 	_, err := s.db.ExecContext(ctx,
-		`INSERT INTO words(pack_code, headword, phonetic_uk, phonetic_us, part_of_speech, definitions_json, phrases_json, tags_json, difficulty, audio_url, version, created_at, updated_at)
-		VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		`INSERT INTO words(pack_code, headword, phonetic_uk, phonetic_us, part_of_speech, definitions_json, phrases_json, tags_json, difficulty, audio_url, version, source, deleted, created_at, updated_at)
+		VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'seed', 0, ?, ?)
 		ON CONFLICT(pack_code, headword) DO UPDATE SET
 			phonetic_uk = excluded.phonetic_uk,
 			phonetic_us = excluded.phonetic_us,
@@ -149,7 +153,8 @@ func (s *Store) UpsertWord(ctx context.Context, w model.Word) error {
 			difficulty = excluded.difficulty,
 			audio_url = excluded.audio_url,
 			version = excluded.version,
-			updated_at = excluded.updated_at`,
+			updated_at = excluded.updated_at
+		WHERE source <> 'admin' AND deleted = 0`,
 		w.PackCode, w.Headword, w.PhoneticUk, w.PhoneticUs, w.PartOfSpeech,
 		encodeJSON(nonNilSlice(w.Definitions)), encodeJSON(nonNilSlice(w.Phrases)), encodeJSON(nonNilSlice(w.Tags)),
 		clampDifficulty(w.Difficulty), w.AudioURL, w.Version, updatedAt, updatedAt)
@@ -169,11 +174,11 @@ func clampDifficulty(d int) int {
 	return d
 }
 
-// ListWords returns words of a pack ordered by id, optionally filtered to
-// updated_at > since and id > afterID. It returns the page and whether more
-// rows exist.
+// ListWords returns visible (not soft-deleted) words of a pack ordered by id,
+// optionally filtered to updated_at > since and id > afterID. It returns the
+// page and whether more rows exist.
 func (s *Store) ListWords(ctx context.Context, packCode string, since *string, afterID int64, limit int) ([]model.Word, bool, error) {
-	q := `SELECT ` + wordColumns + ` FROM words WHERE pack_code = ?`
+	q := `SELECT ` + wordColumns + ` FROM words WHERE pack_code = ? AND deleted = 0`
 	args := []any{packCode}
 	if since != nil {
 		q += ` AND updated_at > ?`
@@ -210,8 +215,9 @@ func (s *Store) ListWords(ctx context.Context, packCode string, since *string, a
 	return words, hasMore, nil
 }
 
-// WordsByPack returns every word of a pack keyed by headword. Used by the seed
-// importer to detect unchanged rows.
+// WordsByPack returns every word of a pack keyed by headword, including
+// soft-deleted and admin-managed rows. Used by the seed importer to detect
+// unchanged rows and to leave admin/deleted rows alone.
 func (s *Store) WordsByPack(ctx context.Context, packCode string) (map[string]model.Word, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT `+wordColumns+` FROM words WHERE pack_code = ? ORDER BY id ASC`, packCode)
 	if err != nil {
@@ -232,9 +238,9 @@ func (s *Store) WordsByPack(ctx context.Context, packCode string) (map[string]mo
 	return out, nil
 }
 
-// GetWord returns a word by id.
+// GetWord returns a visible (not soft-deleted) word by id.
 func (s *Store) GetWord(ctx context.Context, id int64) (model.Word, error) {
-	row := s.db.QueryRowContext(ctx, `SELECT `+wordColumns+` FROM words WHERE id = ?`, id)
+	row := s.db.QueryRowContext(ctx, `SELECT `+wordColumns+` FROM words WHERE id = ? AND deleted = 0`, id)
 	w, err := scanWord(row)
 	if errors.Is(err, sql.ErrNoRows) {
 		return model.Word{}, ErrNotFound
@@ -245,42 +251,46 @@ func (s *Store) GetWord(ctx context.Context, id int64) (model.Word, error) {
 	return w, nil
 }
 
-// CountWords returns the total number of words across all packs.
+// CountWords returns the number of visible (not soft-deleted) words.
 func (s *Store) CountWords(ctx context.Context) (int, error) {
 	var n int
-	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM words`).Scan(&n); err != nil {
+	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM words WHERE deleted = 0`).Scan(&n); err != nil {
 		return 0, fmt.Errorf("count words: %w", err)
 	}
 	return n, nil
 }
 
-const grammarDetailColumns = `id, level, title, summary, sections_json, examples_json, tips_json, sort_order, version, updated_at`
+const grammarDetailColumns = `id, level, title, summary, sections_json, examples_json, tips_json, sort_order, version, updated_at, COALESCE(source, 'seed'), COALESCE(deleted, 0)`
 
 func scanGrammarPoint(sc interface{ Scan(...any) error }) (model.GrammarPoint, error) {
 	var (
 		g                        model.GrammarPoint
 		sections, examples, tips string
+		deleted                  int
 	)
-	err := sc.Scan(&g.ID, &g.Level, &g.Title, &g.Summary, &sections, &examples, &tips, &g.SortOrder, &g.Version, &g.UpdatedAt)
+	err := sc.Scan(&g.ID, &g.Level, &g.Title, &g.Summary, &sections, &examples, &tips, &g.SortOrder, &g.Version, &g.UpdatedAt, &g.Source, &deleted)
 	if err != nil {
 		return model.GrammarPoint{}, err
 	}
+	g.Deleted = deleted != 0
 	g.Sections = decodeJSON(sections, []model.GrammarSection{})
 	g.Examples = decodeJSON(examples, []model.GrammarExample{})
 	g.Tips = decodeJSON(tips, []string{})
 	return g, nil
 }
 
-// UpsertGrammarPoint inserts a grammar point or updates it when
-// (level, title) already exists. created_at is preserved on update.
+// UpsertGrammarPoint inserts a seed grammar point or updates it when
+// (level, title) already exists. created_at is preserved on update. Admin
+// rows (source = 'admin') are never overwritten and soft-deleted seed rows
+// (deleted = 1) are not restored.
 func (s *Store) UpsertGrammarPoint(ctx context.Context, g model.GrammarPoint) error {
 	updatedAt := g.UpdatedAt
 	if updatedAt == "" {
 		updatedAt = model.Now()
 	}
 	_, err := s.db.ExecContext(ctx,
-		`INSERT INTO grammar_points(level, title, summary, sections_json, examples_json, tips_json, sort_order, version, created_at, updated_at)
-		VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		`INSERT INTO grammar_points(level, title, summary, sections_json, examples_json, tips_json, sort_order, version, source, deleted, created_at, updated_at)
+		VALUES(?, ?, ?, ?, ?, ?, ?, ?, 'seed', 0, ?, ?)
 		ON CONFLICT(level, title) DO UPDATE SET
 			summary = excluded.summary,
 			sections_json = excluded.sections_json,
@@ -288,7 +298,8 @@ func (s *Store) UpsertGrammarPoint(ctx context.Context, g model.GrammarPoint) er
 			tips_json = excluded.tips_json,
 			sort_order = excluded.sort_order,
 			version = excluded.version,
-			updated_at = excluded.updated_at`,
+			updated_at = excluded.updated_at
+		WHERE source <> 'admin' AND deleted = 0`,
 		g.Level, g.Title, g.Summary, encodeJSON(nonNilSlice(g.Sections)), encodeJSON(nonNilSlice(g.Examples)),
 		encodeJSON(nonNilSlice(g.Tips)), g.SortOrder, g.Version, updatedAt, updatedAt)
 	if err != nil {
@@ -297,10 +308,10 @@ func (s *Store) UpsertGrammarPoint(ctx context.Context, g model.GrammarPoint) er
 	return nil
 }
 
-// ListGrammar returns grammar summaries ordered by id, optionally filtered by
-// level, updated_at > since and id > afterID.
+// ListGrammar returns visible (not soft-deleted) grammar summaries ordered by
+// id, optionally filtered by level, updated_at > since and id > afterID.
 func (s *Store) ListGrammar(ctx context.Context, level string, since *string, afterID int64, limit int) ([]model.GrammarSummary, bool, error) {
-	q := `SELECT id, level, title, summary, updated_at FROM grammar_points WHERE 1 = 1`
+	q := `SELECT id, level, title, summary, updated_at FROM grammar_points WHERE deleted = 0`
 	args := []any{}
 	if level != "" {
 		q += ` AND level = ?`
@@ -341,9 +352,9 @@ func (s *Store) ListGrammar(ctx context.Context, level string, since *string, af
 	return items, hasMore, nil
 }
 
-// GetGrammar returns the full grammar point by id.
+// GetGrammar returns a visible (not soft-deleted) grammar point by id.
 func (s *Store) GetGrammar(ctx context.Context, id int64) (model.GrammarPoint, error) {
-	row := s.db.QueryRowContext(ctx, `SELECT `+grammarDetailColumns+` FROM grammar_points WHERE id = ?`, id)
+	row := s.db.QueryRowContext(ctx, `SELECT `+grammarDetailColumns+` FROM grammar_points WHERE id = ? AND deleted = 0`, id)
 	g, err := scanGrammarPoint(row)
 	if errors.Is(err, sql.ErrNoRows) {
 		return model.GrammarPoint{}, ErrNotFound
@@ -354,8 +365,8 @@ func (s *Store) GetGrammar(ctx context.Context, id int64) (model.GrammarPoint, e
 	return g, nil
 }
 
-// AllGrammar returns every grammar point keyed by "level\x00title". Used by the
-// seed importer.
+// AllGrammar returns every grammar point keyed by "level\x00title", including
+// soft-deleted and admin-managed rows. Used by the seed importer.
 func (s *Store) AllGrammar(ctx context.Context) (map[string]model.GrammarPoint, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT `+grammarDetailColumns+` FROM grammar_points ORDER BY id ASC`)
 	if err != nil {
@@ -376,10 +387,10 @@ func (s *Store) AllGrammar(ctx context.Context) (map[string]model.GrammarPoint, 
 	return out, nil
 }
 
-// CountGrammar returns the number of grammar points.
+// CountGrammar returns the number of visible (not soft-deleted) grammar points.
 func (s *Store) CountGrammar(ctx context.Context) (int, error) {
 	var n int
-	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM grammar_points`).Scan(&n); err != nil {
+	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM grammar_points WHERE deleted = 0`).Scan(&n); err != nil {
 		return 0, fmt.Errorf("count grammar: %w", err)
 	}
 	return n, nil

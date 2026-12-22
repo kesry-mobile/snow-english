@@ -100,6 +100,19 @@ func (s *Server) handleProgressSync(w http.ResponseWriter, r *http.Request) {
 				in.LastReviewedAt = &normalized
 			}
 		}
+		if in.SnoozedUntil != nil {
+			if *in.SnoozedUntil == "" {
+				in.SnoozedUntil = nil
+			} else {
+				snoozed, err := time.Parse(time.RFC3339, *in.SnoozedUntil)
+				if err != nil {
+					s.badRequest(w, fmt.Sprintf("第 %d 条 snoozedUntil 需为 RFC3339 时间", n))
+					return
+				}
+				normalized := model.FormatTime(snoozed)
+				in.SnoozedUntil = &normalized
+			}
+		}
 		items = append(items, in)
 	}
 	now := model.Now()

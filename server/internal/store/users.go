@@ -9,31 +9,21 @@ import (
 	"github.com/kesry-mobile/snow-english/server/internal/model"
 )
 
-const userColumns = `id, username, password_hash, display_name, daily_goal, created_at, updated_at`
+const userColumns = `id, username, password_hash, display_name, role, status, daily_goal, created_at, updated_at`
 
 func scanUser(sc interface{ Scan(...any) error }) (model.User, error) {
 	var u model.User
-	err := sc.Scan(&u.ID, &u.Username, &u.PasswordHash, &u.DisplayName, &u.DailyGoal, &u.CreatedAt, &u.UpdatedAt)
+	err := sc.Scan(&u.ID, &u.Username, &u.PasswordHash, &u.DisplayName, &u.Role, &u.Status, &u.DailyGoal, &u.CreatedAt, &u.UpdatedAt)
 	return u, err
 }
 
 // CreateUser inserts a new user with the default daily goal.
 func (s *Store) CreateUser(ctx context.Context, username, passwordHash, displayName string) (model.User, error) {
-	now := model.Now()
-	res, err := s.db.ExecContext(ctx,
-		`INSERT INTO users(username, password_hash, display_name, daily_goal, created_at, updated_at) VALUES(?, ?, ?, ?, ?, ?)`,
-		username, passwordHash, displayName, model.DefaultDailyGoal, now, now)
-	if err != nil {
-		if isUniqueViolation(err) {
-			return model.User{}, ErrUsernameTaken
-		}
-		return model.User{}, fmt.Errorf("insert user: %w", err)
-	}
-	id, err := res.LastInsertId()
-	if err != nil {
-		return model.User{}, fmt.Errorf("insert user id: %w", err)
-	}
-	return s.GetUserByID(ctx, id)
+	return s.CreateUserWithOptions(ctx, NewUser{
+		Username:     username,
+		PasswordHash: passwordHash,
+		DisplayName:  displayName,
+	})
 }
 
 // GetUserByID returns the user with the given id.

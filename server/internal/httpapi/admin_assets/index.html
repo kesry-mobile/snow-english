@@ -1,0 +1,413 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <title>雪英语 · 管理后台</title>
+    <link rel="stylesheet" href="/admin/assets/admin.css" />
+  </head>
+  <body>
+    <section id="login-view" class="login-view" hidden>
+      <div class="login-card">
+        <div class="login-brand">
+          <span class="brand-mark" aria-hidden="true">雪</span>
+          <div>
+            <h1>雪英语管理后台</h1>
+            <p>仅管理员账号可登录</p>
+          </div>
+        </div>
+        <form id="login-form" class="form" novalidate>
+          <div class="field">
+            <label for="login-username">用户名</label>
+            <input
+              id="login-username"
+              class="input"
+              type="text"
+              autocomplete="username"
+              placeholder="管理员用户名"
+              required
+            />
+          </div>
+          <div class="field">
+            <label for="login-password">密码</label>
+            <input
+              id="login-password"
+              class="input"
+              type="password"
+              autocomplete="current-password"
+              placeholder="密码"
+              required
+            />
+          </div>
+          <p id="login-error" class="form-error" role="alert" hidden></p>
+          <button id="login-submit" class="btn btn-primary btn-block" type="submit">登录</button>
+        </form>
+        <p class="login-hint">登录状态仅保存在当前浏览器（localStorage），请勿在公共设备上保持登录。</p>
+      </div>
+    </section>
+
+    <div id="app-view" class="app-view" hidden>
+      <header class="topbar">
+        <div class="topbar-inner">
+          <div class="brand">
+            <span class="brand-mark" aria-hidden="true">雪</span>
+            <div class="brand-text">
+              <strong>雪英语</strong>
+              <span>管理后台</span>
+            </div>
+          </div>
+          <div class="topbar-meta">
+            <span id="pill-version" class="pill pill-muted">服务端版本 —</span>
+            <span id="pill-mode" class="pill pill-muted">注册模式 —</span>
+          </div>
+          <div class="topbar-user">
+            <span id="current-user" class="user-name">—</span>
+            <button id="logout-btn" class="btn btn-sm" type="button">退出登录</button>
+          </div>
+        </div>
+        <nav class="tabs" aria-label="管理后台导航">
+          <button class="tab-btn active" type="button" data-view="overview">概览</button>
+          <button class="tab-btn" type="button" data-view="users">用户</button>
+          <button class="tab-btn" type="button" data-view="submissions">提交内容</button>
+          <button class="tab-btn" type="button" data-view="content">内容</button>
+          <button class="tab-btn" type="button" data-view="settings">设置</button>
+        </nav>
+      </header>
+
+      <main class="main">
+        <section id="view-overview" class="view" data-view-panel="overview">
+          <div class="view-head">
+            <div>
+              <h2>概览</h2>
+              <p class="sub">用户、内容、提交与打卡统计</p>
+            </div>
+            <button id="overview-refresh" class="btn" type="button">刷新</button>
+          </div>
+          <div id="overview-content" class="overview-content"></div>
+        </section>
+
+        <section id="view-users" class="view" data-view-panel="users" hidden>
+          <div class="view-head">
+            <div>
+              <h2>用户管理</h2>
+              <p class="sub">搜索、审核、启用/禁用、角色与密码管理</p>
+            </div>
+            <button id="users-create-btn" class="btn btn-primary" type="button">新建用户</button>
+          </div>
+          <div class="card">
+            <div class="toolbar">
+              <input
+                id="users-q"
+                class="input input-search"
+                type="search"
+                placeholder="搜索用户名或显示名"
+                aria-label="搜索用户"
+              />
+              <select id="users-status" class="select" aria-label="状态筛选">
+                <option value="">全部状态</option>
+                <option value="active">正常</option>
+                <option value="pending">待审核</option>
+                <option value="disabled">已禁用</option>
+              </select>
+              <button id="users-search-btn" class="btn" type="button">查询</button>
+              <button id="users-reset-btn" class="btn btn-ghost" type="button">重置</button>
+              <span id="users-count" class="toolbar-note"></span>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>ID</th>
+                    <th>用户</th>
+                    <th>显示名</th>
+                    <th>角色</th>
+                    <th>状态</th>
+                    <th>目标</th>
+                    <th>统计</th>
+                    <th>创建时间</th>
+                    <th>操作</th>
+                  </tr>
+                </thead>
+                <tbody id="users-tbody"></tbody>
+              </table>
+            </div>
+            <div id="users-empty" class="empty" hidden>暂无用户</div>
+            <div class="more-row">
+              <button id="users-more-btn" class="btn" type="button" hidden>加载更多</button>
+            </div>
+          </div>
+        </section>
+
+        <section id="view-submissions" class="view" data-view-panel="submissions" hidden>
+          <div class="view-head">
+            <div>
+              <h2>提交内容</h2>
+              <p class="sub">查看并管理用户保存的句子/文章与单词本</p>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <h3>句子与文章</h3>
+              <span id="passages-count" class="toolbar-note"></span>
+            </div>
+            <div class="toolbar">
+              <select id="passages-user" class="select" aria-label="按用户筛选">
+                <option value="">全部用户</option>
+              </select>
+              <select id="passages-kind" class="select" aria-label="按类型筛选">
+                <option value="">全部类型</option>
+                <option value="sentence">句子</option>
+                <option value="article">文章</option>
+              </select>
+              <button id="passages-search-btn" class="btn" type="button">查询</button>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>ID</th>
+                    <th>用户</th>
+                    <th>类型</th>
+                    <th>标题</th>
+                    <th>预览</th>
+                    <th>句 / 词 / 语法</th>
+                    <th>来源</th>
+                    <th>创建时间</th>
+                    <th>操作</th>
+                  </tr>
+                </thead>
+                <tbody id="passages-tbody"></tbody>
+              </table>
+            </div>
+            <div id="passages-empty" class="empty" hidden>暂无句子或文章</div>
+            <div class="more-row">
+              <button id="passages-more-btn" class="btn" type="button" hidden>加载更多</button>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <h3>单词本</h3>
+              <span id="wordbook-count" class="toolbar-note"></span>
+            </div>
+            <div class="toolbar">
+              <select id="wordbook-user" class="select" aria-label="按用户筛选">
+                <option value="">全部用户</option>
+              </select>
+              <input
+                id="wordbook-q"
+                class="input input-search"
+                type="search"
+                placeholder="搜索单词或释义"
+                aria-label="搜索单词本"
+              />
+              <button id="wordbook-search-btn" class="btn" type="button">查询</button>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>ID</th>
+                    <th>用户</th>
+                    <th>单词</th>
+                    <th>释义</th>
+                    <th>音标</th>
+                    <th>来源</th>
+                    <th>状态</th>
+                    <th>上下文</th>
+                    <th>创建时间</th>
+                    <th>操作</th>
+                  </tr>
+                </thead>
+                <tbody id="wordbook-tbody"></tbody>
+              </table>
+            </div>
+            <div id="wordbook-empty" class="empty" hidden>暂无单词本条目</div>
+            <div class="more-row">
+              <button id="wordbook-more-btn" class="btn" type="button" hidden>加载更多</button>
+            </div>
+          </div>
+        </section>
+
+        <section id="view-content" class="view" data-view-panel="content" hidden>
+          <div class="view-head">
+            <div>
+              <h2>内容管理</h2>
+              <p class="sub">单词与语法点（后台创建或编辑的内容会标记为 admin）</p>
+            </div>
+          </div>
+          <div class="content-tabs">
+            <div class="segmented" role="tablist" aria-label="内容类型">
+              <button
+                id="content-tab-words"
+                class="seg-btn active"
+                type="button"
+                role="tab"
+                aria-selected="true"
+              >
+                单词
+              </button>
+              <button
+                id="content-tab-grammar"
+                class="seg-btn"
+                type="button"
+                role="tab"
+                aria-selected="false"
+              >
+                语法点
+              </button>
+            </div>
+          </div>
+
+          <div id="content-words" class="card">
+            <div class="toolbar">
+              <select id="words-pack" class="select" aria-label="按词库筛选">
+                <option value="">全部词库</option>
+              </select>
+              <input
+                id="words-q"
+                class="input input-search"
+                type="search"
+                placeholder="搜索单词"
+                aria-label="搜索单词"
+              />
+              <button id="words-search-btn" class="btn" type="button">查询</button>
+              <button id="words-create-btn" class="btn btn-primary" type="button">新增单词</button>
+              <span id="words-count" class="toolbar-note"></span>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>ID</th>
+                    <th>词库</th>
+                    <th>单词</th>
+                    <th>音标</th>
+                    <th>词性</th>
+                    <th>释义</th>
+                    <th>难度</th>
+                    <th>来源</th>
+                    <th>更新时间</th>
+                    <th>操作</th>
+                  </tr>
+                </thead>
+                <tbody id="words-tbody"></tbody>
+              </table>
+            </div>
+            <div id="words-empty" class="empty" hidden>暂无单词</div>
+            <div class="more-row">
+              <button id="words-more-btn" class="btn" type="button" hidden>加载更多</button>
+            </div>
+          </div>
+
+          <div id="content-grammar" class="card" hidden>
+            <div class="toolbar">
+              <select id="grammar-level" class="select" aria-label="按等级筛选">
+                <option value="">全部等级</option>
+                <option value="primary">小学</option>
+                <option value="junior">初中</option>
+                <option value="senior">高中</option>
+                <option value="cet4">CET-4</option>
+              </select>
+              <input
+                id="grammar-q"
+                class="input input-search"
+                type="search"
+                placeholder="搜索标题或摘要"
+                aria-label="搜索语法点"
+              />
+              <button id="grammar-search-btn" class="btn" type="button">查询</button>
+              <button id="grammar-create-btn" class="btn btn-primary" type="button">新增语法点</button>
+              <span id="grammar-count" class="toolbar-note"></span>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>ID</th>
+                    <th>等级</th>
+                    <th>标题</th>
+                    <th>摘要</th>
+                    <th>来源</th>
+                    <th>更新时间</th>
+                    <th>操作</th>
+                  </tr>
+                </thead>
+                <tbody id="grammar-tbody"></tbody>
+              </table>
+            </div>
+            <div id="grammar-empty" class="empty" hidden>暂无语法点</div>
+            <div class="more-row">
+              <button id="grammar-more-btn" class="btn" type="button" hidden>加载更多</button>
+            </div>
+          </div>
+        </section>
+
+        <section id="view-settings" class="view" data-view-panel="settings" hidden>
+          <div class="view-head">
+            <div>
+              <h2>设置</h2>
+              <p class="sub">注册模式与系统设置</p>
+            </div>
+          </div>
+          <div class="card">
+            <h3>注册模式</h3>
+            <p class="sub">控制新用户是否可以注册，以及是否需要管理员审核。修改后立即生效。</p>
+            <form id="settings-form" class="form">
+              <label class="radio-card">
+                <input type="radio" name="registration-mode" value="open" />
+                <span>
+                  <strong>开放注册（open）</strong>
+                  <small>任何人都可以注册并立即登录使用。</small>
+                </span>
+              </label>
+              <label class="radio-card">
+                <input type="radio" name="registration-mode" value="approval" />
+                <span>
+                  <strong>注册需审核（approval）</strong>
+                  <small>新用户注册后为“待审核”状态，管理员批准后才能登录。</small>
+                </span>
+              </label>
+              <label class="radio-card">
+                <input type="radio" name="registration-mode" value="closed" />
+                <span>
+                  <strong>关闭注册（closed）</strong>
+                  <small>不允许新用户注册；已有用户仍可正常登录。</small>
+                </span>
+              </label>
+              <div class="form-actions">
+                <button id="settings-save-btn" class="btn btn-primary" type="submit">保存设置</button>
+              </div>
+              <p id="settings-message" class="form-error" role="alert" hidden></p>
+            </form>
+            <p class="sub settings-current">
+              当前注册模式：<strong id="settings-current">—</strong>
+            </p>
+          </div>
+        </section>
+      </main>
+    </div>
+
+    <div id="modal-root" class="modal-root" hidden>
+      <div id="modal-overlay" class="modal-overlay"></div>
+      <div
+        id="modal-dialog"
+        class="modal-dialog"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="modal-title"
+      >
+        <div class="modal-head">
+          <h3 id="modal-title" class="modal-title"></h3>
+          <button id="modal-close" class="modal-close" type="button" aria-label="关闭">×</button>
+        </div>
+        <div id="modal-body" class="modal-body"></div>
+      </div>
+    </div>
+
+    <div id="toast-container" class="toast-container" aria-live="polite"></div>
+    <script src="/admin/assets/admin.js"></script>
+  </body>
+</html>

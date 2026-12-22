@@ -26,8 +26,8 @@ func (s *Store) SyncProgress(ctx context.Context, userID int64, items []model.Pr
 	}()
 
 	stmt, err := tx.PrepareContext(ctx,
-		`INSERT INTO word_progress(user_id, word_id, state, due_at, interval_days, ease, repetitions, lapses, last_reviewed_at, updated_at)
-		VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		`INSERT INTO word_progress(user_id, word_id, state, due_at, interval_days, ease, repetitions, lapses, last_reviewed_at, snoozed_until, updated_at)
+		VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(user_id, word_id) DO UPDATE SET
 			state = excluded.state,
 			due_at = excluded.due_at,
@@ -36,6 +36,7 @@ func (s *Store) SyncProgress(ctx context.Context, userID int64, items []model.Pr
 			repetitions = excluded.repetitions,
 			lapses = excluded.lapses,
 			last_reviewed_at = excluded.last_reviewed_at,
+			snoozed_until = excluded.snoozed_until,
 			updated_at = excluded.updated_at`)
 	if err != nil {
 		return 0, fmt.Errorf("prepare progress upsert: %w", err)
@@ -47,8 +48,12 @@ func (s *Store) SyncProgress(ctx context.Context, userID int64, items []model.Pr
 		if in.LastReviewedAt != nil && *in.LastReviewedAt != "" {
 			lastReviewed = *in.LastReviewedAt
 		}
+		var snoozed any
+		if in.SnoozedUntil != nil && *in.SnoozedUntil != "" {
+			snoozed = *in.SnoozedUntil
+		}
 		if _, err = stmt.ExecContext(ctx, userID, in.WordID, in.State, in.DueAt, in.IntervalDays, in.Ease,
-			in.Repetitions, in.Lapses, lastReviewed, now); err != nil {
+			in.Repetitions, in.Lapses, lastReviewed, snoozed, now); err != nil {
 			return 0, fmt.Errorf("upsert progress: %w", err)
 		}
 		accepted++
@@ -59,20 +64,25 @@ func (s *Store) SyncProgress(ctx context.Context, userID int64, items []model.Pr
 	return accepted, nil
 }
 
-const progressColumns = `word_id, state, due_at, interval_days, ease, repetitions, lapses, last_reviewed_at, updated_at`
+const progressColumns = `word_id, state, due_at, interval_days, ease, repetitions, lapses, last_reviewed_at, COALESCE(snoozed_until, ''), updated_at`
 
 func scanProgress(sc interface{ Scan(...any) error }) (model.Progress, error) {
 	var (
-		p    model.Progress
-		last sql.NullString
+		p       model.Progress
+		last    sql.NullString
+		snoozed sql.NullString
 	)
-	err := sc.Scan(&p.WordID, &p.State, &p.DueAt, &p.IntervalDays, &p.Ease, &p.Repetitions, &p.Lapses, &last, &p.UpdatedAt)
+	err := sc.Scan(&p.WordID, &p.State, &p.DueAt, &p.IntervalDays, &p.Ease, &p.Repetitions, &p.Lapses, &last, &snoozed, &p.UpdatedAt)
 	if err != nil {
 		return model.Progress{}, err
 	}
 	if last.Valid {
 		v := last.String
 		p.LastReviewedAt = &v
+	}
+	if snoozed.Valid && snoozed.String != "" {
+		v := snoozed.String
+		p.SnoozedUntil = &v
 	}
 	return p, nil
 }

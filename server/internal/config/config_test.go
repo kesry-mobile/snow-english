@@ -36,6 +36,12 @@ func TestDefaults(t *testing.T) {
 	if cfg.LogLevel != "info" {
 		t.Errorf("LogLevel = %q, want info", cfg.LogLevel)
 	}
+	if cfg.RegistrationMode != "open" {
+		t.Errorf("RegistrationMode = %q, want open", cfg.RegistrationMode)
+	}
+	if cfg.AdminUsername != "" || cfg.AdminPassword != "" {
+		t.Errorf("admin bootstrap credentials should be empty by default: %q/%q", cfg.AdminUsername, cfg.AdminPassword)
+	}
 	if !cfg.GeneratedSecret {
 		t.Errorf("GeneratedSecret = false, want true when SNOW_JWT_SECRET is unset")
 	}
@@ -68,6 +74,9 @@ func TestOverrides(t *testing.T) {
 		"SNOW_SEED":         "false",
 		"SNOW_LOGIN_RATE":   "5",
 		"SNOW_LOG_LEVEL":    "debug",
+		"SNOW_ADMIN_USERNAME":   "root_admin",
+		"SNOW_ADMIN_PASSWORD":   "{{SECRET_srr2x3ab}}",
+		"SNOW_REGISTRATION_MODE": "approval",
 	}))
 	if err != nil {
 		t.Fatalf("FromEnv: %v", err)
@@ -96,6 +105,12 @@ func TestOverrides(t *testing.T) {
 	if cfg.LogLevel != "debug" {
 		t.Errorf("LogLevel = %q, want debug", cfg.LogLevel)
 	}
+	if cfg.AdminUsername != "root_admin" || cfg.AdminPassword != "{{SECRET_srr2x3ab}}" {
+		t.Errorf("admin bootstrap credentials = %q/%q", cfg.AdminUsername, cfg.AdminPassword)
+	}
+	if cfg.RegistrationMode != "approval" {
+		t.Errorf("RegistrationMode = %q, want approval", cfg.RegistrationMode)
+	}
 }
 
 func TestInvalidValues(t *testing.T) {
@@ -107,6 +122,9 @@ func TestInvalidValues(t *testing.T) {
 		"bad login rate": {"SNOW_LOGIN_RATE": "many"},
 		"negative rate":  {"SNOW_LOGIN_RATE": "-1"},
 		"bad log level":  {"SNOW_LOG_LEVEL": "trace"},
+		"bad registration mode": {"SNOW_REGISTRATION_MODE": "invite"},
+		"admin username without password": {"SNOW_ADMIN_USERNAME": "root_admin"},
+		"admin password without username": {"SNOW_ADMIN_PASSWORD": "{{SECRET_srr2x3ab}}"},
 	}
 	for name, env := range cases {
 		t.Run(name, func(t *testing.T) {

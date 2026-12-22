@@ -16,6 +16,12 @@ const (
 	codeUsernameTaken      = "USERNAME_TAKEN"
 	codeRateLimited        = "RATE_LIMITED"
 	codeInternal           = "INTERNAL"
+	codeAccountPending     = "ACCOUNT_PENDING"
+	codeAccountDisabled    = "ACCOUNT_DISABLED"
+	codeRegistrationClosed = "REGISTRATION_CLOSED"
+	codeLastAdmin          = "LAST_ADMIN"
+	codeSelfForbidden      = "SELF_FORBIDDEN"
+	codeConflict           = "CONFLICT"
 )
 
 type errorEnvelope struct {

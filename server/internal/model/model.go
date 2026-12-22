@@ -3,7 +3,12 @@
 // contract specifies.
 package model
 
-import "time"
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"strings"
+	"time"
+)
 
 const (
 	// DefaultDailyGoal is the daily goal assigned to new users.
@@ -12,6 +17,45 @@ const (
 	MinDailyGoal = 5
 	MaxDailyGoal = 500
 )
+
+// User roles.
+const (
+	RoleUser  = "user"
+	RoleAdmin = "admin"
+)
+
+// User account statuses.
+const (
+	StatusActive   = "active"
+	StatusPending  = "pending"
+	StatusDisabled = "disabled"
+)
+
+// Registration modes stored in app_settings.
+const (
+	RegistrationOpen     = "open"
+	RegistrationApproval = "approval"
+	RegistrationClosed   = "closed"
+)
+
+// Content provenance markers (words.source / grammar_points.source).
+const (
+	SourceSeed  = "seed"
+	SourceAdmin = "admin"
+)
+
+// ValidRole reports whether s is a known user role.
+func ValidRole(s string) bool { return s == RoleUser || s == RoleAdmin }
+
+// ValidUserStatus reports whether s is a known account status.
+func ValidUserStatus(s string) bool {
+	return s == StatusActive || s == StatusPending || s == StatusDisabled
+}
+
+// ValidRegistrationMode reports whether s is a known registration mode.
+func ValidRegistrationMode(s string) bool {
+	return s == RegistrationOpen || s == RegistrationApproval || s == RegistrationClosed
+}
 
 // TimeLayout is the canonical timestamp layout: UTC RFC3339 without fractional
 // seconds. All timestamps are stored in SQLite as TEXT in this layout, which
@@ -36,12 +80,30 @@ func Today() string { return time.Now().UTC().Format(DateLayout) }
 // Date formats t as a UTC calendar date (YYYY-MM-DD).
 func Date(t time.Time) string { return t.UTC().Format(DateLayout) }
 
+// textHashTrim is the set of leading/trailing punctuation removed before
+// hashing a sentence's normalized text.
+const textHashTrim = " .,!?;:。，！？；：、…\"'“”‘’()（）[]【】"
+
+// TextHash returns the SHA-256 hex digest of a sentence's normalized text:
+// lowercase, whitespace collapsed, and leading/trailing sentence punctuation
+// removed. It is stored in sentences.text_hash so repeated sentences can be
+// counted per user.
+func TextHash(text string) string {
+	normalized := strings.ToLower(strings.TrimSpace(text))
+	normalized = strings.Join(strings.Fields(normalized), " ")
+	normalized = strings.Trim(normalized, textHashTrim)
+	sum := sha256.Sum256([]byte(normalized))
+	return hex.EncodeToString(sum[:])
+}
+
 // User is an account. PasswordHash and UpdatedAt are never serialized.
 type User struct {
 	ID           int64  `json:"id"`
 	Username     string `json:"username"`
 	PasswordHash string `json:"-"`
 	DisplayName  string `json:"displayName"`
+	Role         string `json:"role"`
+	Status       string `json:"status"`
 	DailyGoal    int    `json:"dailyGoal"`
 	CreatedAt    string `json:"createdAt"`
 	UpdatedAt    string `json:"-"`
@@ -76,6 +138,10 @@ type Word struct {
 	AudioURL     string       `json:"audioUrl"`
 	Version      string       `json:"version"`
 	UpdatedAt    string       `json:"updatedAt"`
+	// Source and Deleted are internal content-management columns. They are
+	// never exposed by the public word endpoints (see AdminWord).
+	Source  string `json:"-"`
+	Deleted bool   `json:"-"`
 }
 
 // WordPack is a themed vocabulary pack. SortOrder is used internally for
@@ -124,6 +190,9 @@ type GrammarPoint struct {
 	SortOrder int              `json:"-"`
 	Version   string           `json:"-"`
 	UpdatedAt string           `json:"updatedAt"`
+	// Source and Deleted are internal content-management columns.
+	Source  string `json:"-"`
+	Deleted bool   `json:"-"`
 }
 
 // WordbookItem is a saved word collected from the browser extension or app.
@@ -137,6 +206,11 @@ type WordbookItem struct {
 	SourceURL   string `json:"sourceUrl"`
 	Source      string `json:"source"`
 	Status      string `json:"status"`
+	// Frequency is the number of the user's sentences that contain the word.
+	Frequency int `json:"frequency"`
+	// SnoozedUntil is set while the user has marked the word as remembered;
+	// the word is not pushed again before this time.
+	SnoozedUntil *string `json:"snoozedUntil"`
 	CreatedAt   string `json:"createdAt"`
 	UpdatedAt   string `json:"updatedAt"`
 }
@@ -170,6 +244,7 @@ type Progress struct {
 	Repetitions    int     `json:"repetitions"`
 	Lapses         int     `json:"lapses"`
 	LastReviewedAt *string `json:"lastReviewedAt"`
+	SnoozedUntil   *string `json:"snoozedUntil"`
 	UpdatedAt      string  `json:"updatedAt"`
 }
 
@@ -183,6 +258,7 @@ type ProgressInput struct {
 	Repetitions    int     `json:"repetitions"`
 	Lapses         int     `json:"lapses"`
 	LastReviewedAt *string `json:"lastReviewedAt"`
+	SnoozedUntil   *string `json:"snoozedUntil"`
 }
 
 // Checkin is a daily training record. GoalMet is derived from the user's
@@ -333,5 +409,161 @@ type ExampleItem struct {
 	Translation string       `json:"translation"`
 	Grammar     []GrammarHit `json:"grammar"`
 	SourceURL   string       `json:"sourceUrl"`
+	// Occurrences is the number of the user's sentences with the same
+	// normalized text.
+	Occurrences int    `json:"occurrences"`
 	CreatedAt   string       `json:"createdAt"`
+}
+
+// AdminUserStats are the per-user counters shown in the admin user list.
+type AdminUserStats struct {
+	Wordbook int `json:"wordbook"`
+	Passages int `json:"passages"`
+	Checkins int `json:"checkins"`
+}
+
+// AdminUser is a user as seen by the admin API.
+type AdminUser struct {
+	ID          int64          `json:"id"`
+	Username    string         `json:"username"`
+	DisplayName string         `json:"displayName"`
+	Role        string         `json:"role"`
+	Status      string         `json:"status"`
+	DailyGoal   int            `json:"dailyGoal"`
+	CreatedAt   string         `json:"createdAt"`
+	UpdatedAt   string         `json:"updatedAt"`
+	Stats       AdminUserStats `json:"stats"`
+}
+
+// AdminUserCounts is the "users" block of the admin overview.
+type AdminUserCounts struct {
+	Total    int `json:"total"`
+	Active   int `json:"active"`
+	Pending  int `json:"pending"`
+	Disabled int `json:"disabled"`
+	Admins   int `json:"admins"`
+}
+
+// AdminContentCounts is the "content" block of the admin overview.
+type AdminContentCounts struct {
+	Packs   int `json:"packs"`
+	Words   int `json:"words"`
+	Grammar int `json:"grammar"`
+}
+
+// AdminSubmissionCounts is the "submissions" block of the admin overview.
+type AdminSubmissionCounts struct {
+	Passages  int `json:"passages"`
+	Sentences int `json:"sentences"`
+	Wordbook  int `json:"wordbook"`
+}
+
+// AdminCheckinCounts is the "checkins" block of the admin overview.
+type AdminCheckinCounts struct {
+	Total int `json:"total"`
+	Today int `json:"today"`
+}
+
+// AdminOverview is the response of GET /api/v1/admin/overview.
+type AdminOverview struct {
+	Users            AdminUserCounts       `json:"users"`
+	Content          AdminContentCounts    `json:"content"`
+	Submissions      AdminSubmissionCounts `json:"submissions"`
+	Checkins         AdminCheckinCounts    `json:"checkins"`
+	RegistrationMode string                `json:"registrationMode"`
+	ServerVersion    string                `json:"serverVersion"`
+	ContentVersion   string                `json:"contentVersion"`
+}
+
+// AdminPack is a word pack as seen by the admin API (sortOrder exposed).
+type AdminPack struct {
+	Code        string `json:"code"`
+	Name        string `json:"name"`
+	Description string `json:"description"`
+	Level       string `json:"level"`
+	SortOrder   int    `json:"sortOrder"`
+	WordCount   int    `json:"wordCount"`
+	Version     string `json:"version"`
+	UpdatedAt   string `json:"updatedAt"`
+}
+
+// AdminWord is a word as seen by the admin API: the public fields plus the
+// content source ("seed" or "admin").
+type AdminWord struct {
+	Word
+	Source string `json:"source"`
+}
+
+// AdminGrammarSummary is a grammar list item with its content source.
+type AdminGrammarSummary struct {
+	GrammarSummary
+	Source string `json:"source"`
+}
+
+// AdminGrammarPoint is a full grammar point with its content source.
+type AdminGrammarPoint struct {
+	GrammarPoint
+	Source string `json:"source"`
+}
+
+// AdminPassageSummary is one saved passage as seen by the admin API.
+type AdminPassageSummary struct {
+	ID            int64  `json:"id"`
+	UserID        int64  `json:"userId"`
+	Username      string `json:"username"`
+	Kind          string `json:"kind"`
+	Title         string `json:"title"`
+	SourceURL     string `json:"sourceUrl"`
+	Preview       string `json:"preview"`
+	SentenceCount int    `json:"sentenceCount"`
+	WordCount     int    `json:"wordCount"`
+	GrammarCount  int    `json:"grammarCount"`
+	CreatedAt     string `json:"createdAt"`
+	UpdatedAt     string `json:"updatedAt"`
+}
+
+// AdminWordbookItem is one wordbook entry as seen by the admin API.
+type AdminWordbookItem struct {
+	ID          int64  `json:"id"`
+	UserID      int64  `json:"userId"`
+	Username    string `json:"username"`
+	Word        string `json:"word"`
+	Translation string `json:"translation"`
+	Phonetic    string `json:"phonetic"`
+	Context     string `json:"context"`
+	SourceURL   string `json:"sourceUrl"`
+	Source      string `json:"source"`
+	Status      string `json:"status"`
+	CreatedAt   string `json:"createdAt"`
+	UpdatedAt   string `json:"updatedAt"`
+}
+
+// PriorityWord is one repeated word in the priority study list
+// (GET /api/v1/priority). WordID and WordbookID are null when the word is not
+// in the dictionary or the user's wordbook.
+type PriorityWord struct {
+	Word          string `json:"word"`
+	WordID        *int64 `json:"wordId"`
+	WordbookID    *int64 `json:"wordbookId"`
+	Translation   string `json:"translation"`
+	Phonetic      string `json:"phonetic"`
+	PartOfSpeech  string `json:"partOfSpeech"`
+	Occurrences   int    `json:"occurrences"`
+	SentenceCount int    `json:"sentenceCount"`
+	LastSeenAt    string `json:"lastSeenAt"`
+}
+
+// PrioritySentence is one repeated sentence in the priority list.
+type PrioritySentence struct {
+	Text        string       `json:"text"`
+	Translation string       `json:"translation"`
+	Occurrences int          `json:"occurrences"`
+	Grammar     []GrammarHit `json:"grammar"`
+	LastSeenAt  string       `json:"lastSeenAt"`
+}
+
+// PriorityResponse is the response of GET /api/v1/priority.
+type PriorityResponse struct {
+	Words     []PriorityWord     `json:"words"`
+	Sentences []PrioritySentence `json:"sentences"`
 }

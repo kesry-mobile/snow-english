@@ -89,10 +89,10 @@ func (s *Store) CreatePassage(ctx context.Context, userID int64, clientID string
 	sentenceIDs = make([]int64, 0, len(sentences))
 	for _, sn := range sentences {
 		sres, ierr := tx.ExecContext(ctx,
-			`INSERT INTO sentences(passage_id, user_id, position, text, translation, grammar_json, words_json, matched_word_ids_json, created_at)
-			VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			`INSERT INTO sentences(passage_id, user_id, position, text, translation, grammar_json, words_json, matched_word_ids_json, text_hash, created_at)
+			VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			passageID, userID, sn.Position, sn.Text, sn.Translation,
-			encodeJSON(sn.Grammar), encodeJSON(sn.Words), encodeJSON(sn.MatchedWordIDs), now)
+			encodeJSON(sn.Grammar), encodeJSON(sn.Words), encodeJSON(sn.MatchedWordIDs), model.TextHash(sn.Text), now)
 		if ierr != nil {
 			return 0, nil, 0, fmt.Errorf("insert sentence: %w", ierr)
 		}
@@ -282,15 +282,19 @@ func (s *Store) ListPassages(ctx context.Context, userID int64, kind string, cur
 }
 
 // ListExamples returns sentences saved by userID that contain the normalized
-// word, newest first.
+// word, most repeated first (then newest first). Each item carries the number
+// of the user's sentences with the same normalized text.
 func (s *Store) ListExamples(ctx context.Context, userID int64, lemma string, limit int) ([]model.ExampleItem, error) {
 	rows, err := s.db.QueryContext(ctx,
-		`SELECT sn.id, sn.passage_id, sn.text, sn.translation, sn.grammar_json, p.source_url, sn.created_at
+		`SELECT sn.id, sn.passage_id, sn.text, sn.translation, sn.grammar_json, p.source_url, sn.created_at,
+			CASE WHEN sn.text_hash = '' THEN 1
+				ELSE (SELECT COUNT(*) FROM sentences s2 WHERE s2.user_id = sn.user_id AND s2.text_hash = sn.text_hash)
+			END AS occurrences
 		FROM sentence_words sw
 		JOIN sentences sn ON sn.id = sw.sentence_id
 		JOIN passages p ON p.id = sn.passage_id
 		WHERE sw.user_id = ? AND sw.word = ?
-		ORDER BY sn.created_at DESC, sn.id DESC
+		ORDER BY occurrences DESC, sn.created_at DESC, sn.id DESC
 		LIMIT ?`, userID, lemma, limit)
 	if err != nil {
 		return nil, fmt.Errorf("list examples: %w", err)
@@ -302,7 +306,7 @@ func (s *Store) ListExamples(ctx context.Context, userID int64, lemma string, li
 			it      model.ExampleItem
 			grammar string
 		)
-		if err := rows.Scan(&it.SentenceID, &it.PassageID, &it.Text, &it.Translation, &grammar, &it.SourceURL, &it.CreatedAt); err != nil {
+		if err := rows.Scan(&it.SentenceID, &it.PassageID, &it.Text, &it.Translation, &grammar, &it.SourceURL, &it.CreatedAt, &it.Occurrences); err != nil {
 			return nil, fmt.Errorf("scan example: %w", err)
 		}
 		it.Grammar = decodeJSON(grammar, []model.GrammarHit{})
@@ -314,9 +318,9 @@ func (s *Store) ListExamples(ctx context.Context, userID int64, lemma string, li
 	return items, nil
 }
 
-// LookupWords returns dictionary words matching the given headwords
-// (case-insensitive), keyed by lowercased headword and ordered by id. The
-// same headword may exist in several packs.
+// LookupWords returns visible (not soft-deleted) dictionary words matching the
+// given headwords (case-insensitive), keyed by lowercased headword and ordered
+// by id. The same headword may exist in several packs.
 func (s *Store) LookupWords(ctx context.Context, headwords []string) (map[string][]model.Word, error) {
 	out := make(map[string][]model.Word)
 	seen := make(map[string]struct{}, len(headwords))
@@ -340,7 +344,7 @@ func (s *Store) LookupWords(ctx context.Context, headwords []string) (map[string
 		}
 		part := keys[start:end]
 		placeholders := strings.TrimSuffix(strings.Repeat("?,", len(part)), ",")
-		q := `SELECT ` + wordColumns + ` FROM words WHERE LOWER(headword) IN (` + placeholders + `) ORDER BY id ASC`
+		q := `SELECT ` + wordColumns + ` FROM words WHERE LOWER(headword) IN (` + placeholders + `) AND deleted = 0 ORDER BY id ASC`
 		args := make([]any, len(part))
 		for i, k := range part {
 			args[i] = k

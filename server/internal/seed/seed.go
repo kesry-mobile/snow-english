@@ -76,6 +76,9 @@ func ContentVersion() (string, error) {
 // an unchanged content set are no-ops and clients using `since` do not
 // re-download everything after a restart. The content_meta keys
 // "content_version" and "grammar_version" are updated to the content version.
+//
+// Admin-managed rows (source = 'admin') are never overwritten, and rows that
+// an admin soft-deleted (deleted = 1) are not restored by a reseed.
 func Seed(ctx context.Context, st *store.Store) error {
 	version, err := ContentVersion()
 	if err != nil {
@@ -159,8 +162,13 @@ func Seed(ctx context.Context, st *store.Store) error {
 				Version:      version,
 				UpdatedAt:    now,
 			}
-			if old, ok := existing[mw.Headword]; ok && wordUnchanged(old, mw) {
-				continue
+			if old, ok := existing[mw.Headword]; ok {
+				if old.Source == model.SourceAdmin || old.Deleted {
+					continue
+				}
+				if wordUnchanged(old, mw) {
+					continue
+				}
 			}
 			if err := st.UpsertWord(ctx, mw); err != nil {
 				return err
@@ -190,8 +198,13 @@ func Seed(ctx context.Context, st *store.Store) error {
 			Version:   version,
 			UpdatedAt: now,
 		}
-		if old, ok := existingGrammar[mg.Level+"\x00"+mg.Title]; ok && grammarUnchanged(old, mg) {
-			continue
+		if old, ok := existingGrammar[mg.Level+"\x00"+mg.Title]; ok {
+			if old.Source == model.SourceAdmin || old.Deleted {
+				continue
+			}
+			if grammarUnchanged(old, mg) {
+				continue
+			}
 		}
 		if err := st.UpsertGrammarPoint(ctx, mg); err != nil {
 			return err

@@ -266,3 +266,47 @@ flowchart TD
     P --> Q[扩展显示：句子数/单词数/语法点数]
     Q --> R[Android：单词卡片<br/>GET /examples?word= 展示更多例句]
 ```
+
+## 13. 管理后台与多用户流程（v0.3.0）
+
+```mermaid
+flowchart TD
+    A[管理员打开 /admin/] --> B[POST /api/v1/auth/login]
+    B --> C{role=admin?}
+    C -- 否 --> D[提示非管理员并清除 token]
+    C -- 是 --> E[保存 token 到 localStorage]
+    E --> F[概览 GET /admin/overview]
+    E --> G[用户管理 /admin/users]
+    E --> H[提交内容 /admin/passages /admin/wordbook]
+    E --> I[内容管理 /admin/words /admin/grammar]
+    E --> J[设置 registrationMode]
+    G --> K[创建/批准/禁用/设管理员/重置密码/删除]
+    H --> L[按 userId/kind 筛选并删除]
+    I --> M[新增/编辑/软删除，source=admin]
+    J --> N[open / approval / closed]
+    N --> O{注册模式}
+    O -- closed --> P[注册接口返回 REGISTRATION_CLOSED]
+    O -- approval --> Q[新用户 status=pending，管理员批准后可登录]
+    O -- open --> R[新用户 active]
+    F --> S[普通用户各自的数据: wordbook/passages/progress/checkins 按 JWT user_id 隔离]
+```
+
+## 14. 自动保存、重复统计与优先推送流程（v0.3.0）
+
+```mermaid
+flowchart TD
+    A[扩展：划词翻译 / 整页翻译完成] --> B[自动生成 passage<br/>确定性 clientId]
+    B --> C{服务端已配置且已登录?}
+    C -- 否 --> D[写入 passageQueue 本地队列]
+    C -- 是 --> E[POST /api/v1/passages/sync]
+    D --> E
+    E --> F[服务端切句/语法/单词分析<br/>写 sentences.text_hash]
+    F --> G[自动收集单词到 wordbook]
+    G --> H[GET /api/v1/priority<br/>按重复次数排序，过滤 mastered/snoozed]
+    H --> I[Android 学习队列：到期复习 → 优先词 → 新词]
+    H --> J[Android 首页：高频句子]
+    I --> K{用户点“已记住”}
+    K -- 是 --> L[progress state=review, dueAt=+30天<br/>snoozedUntil=+30天<br/>wordbook status=learning]
+    L --> M[同步到服务端；30 天内 priority 过滤]
+    M --> N[30 天后恢复复习/优先]
+```

@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/kesry-mobile/snow-english/server/internal/model"
 	_ "modernc.org/sqlite" // registers the pure-Go "sqlite" driver
 )
 
@@ -19,6 +20,9 @@ var (
 	ErrNotFound = errors.New("not found")
 	// ErrUsernameTaken is returned when a username is already registered.
 	ErrUsernameTaken = errors.New("username taken")
+	// ErrConflict is returned when a content key (pack+headword or level+title)
+	// already exists.
+	ErrConflict = errors.New("conflict")
 )
 
 // Store wraps the SQLite connection pool.
@@ -62,6 +66,10 @@ func Open(path string) (*Store, error) {
 		_ = db.Close()
 		return nil, err
 	}
+	if err := s.backfillSentenceTextHashes(context.Background()); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
 	return s, nil
 }
 
@@ -77,6 +85,8 @@ var schemaStatements = []string{
 		username TEXT NOT NULL UNIQUE,
 		password_hash TEXT NOT NULL,
 		display_name TEXT NOT NULL,
+		role TEXT NOT NULL DEFAULT 'user',
+		status TEXT NOT NULL DEFAULT 'active',
 		daily_goal INTEGER NOT NULL DEFAULT 20,
 		created_at TEXT NOT NULL,
 		updated_at TEXT NOT NULL
@@ -103,6 +113,8 @@ var schemaStatements = []string{
 		difficulty INTEGER NOT NULL DEFAULT 1,
 		audio_url TEXT NOT NULL DEFAULT '',
 		version TEXT NOT NULL,
+		source TEXT NOT NULL DEFAULT 'seed',
+		deleted INTEGER NOT NULL DEFAULT 0,
 		created_at TEXT NOT NULL,
 		updated_at TEXT NOT NULL,
 		UNIQUE(pack_code, headword)
@@ -118,6 +130,8 @@ var schemaStatements = []string{
 		tips_json TEXT NOT NULL DEFAULT '[]',
 		sort_order INTEGER NOT NULL DEFAULT 0,
 		version TEXT NOT NULL,
+		source TEXT NOT NULL DEFAULT 'seed',
+		deleted INTEGER NOT NULL DEFAULT 0,
 		created_at TEXT NOT NULL,
 		updated_at TEXT NOT NULL,
 		UNIQUE(level, title)
@@ -133,6 +147,7 @@ var schemaStatements = []string{
 		source_url TEXT NOT NULL DEFAULT '',
 		source TEXT NOT NULL DEFAULT 'extension',
 		status TEXT NOT NULL DEFAULT 'new',
+		snoozed_until TEXT,
 		created_at TEXT NOT NULL,
 		updated_at TEXT NOT NULL,
 		UNIQUE(user_id, client_id)
@@ -148,6 +163,7 @@ var schemaStatements = []string{
 		repetitions INTEGER NOT NULL DEFAULT 0,
 		lapses INTEGER NOT NULL DEFAULT 0,
 		last_reviewed_at TEXT,
+		snoozed_until TEXT,
 		updated_at TEXT NOT NULL,
 		PRIMARY KEY (user_id, word_id)
 	)`,
@@ -165,6 +181,11 @@ var schemaStatements = []string{
 		PRIMARY KEY (user_id, date)
 	)`,
 	`CREATE TABLE IF NOT EXISTS content_meta (
+		key TEXT PRIMARY KEY,
+		value TEXT NOT NULL,
+		updated_at TEXT NOT NULL
+	)`,
+	`CREATE TABLE IF NOT EXISTS app_settings (
 		key TEXT PRIMARY KEY,
 		value TEXT NOT NULL,
 		updated_at TEXT NOT NULL
@@ -195,6 +216,7 @@ var schemaStatements = []string{
 		grammar_json TEXT NOT NULL DEFAULT '[]',
 		words_json TEXT NOT NULL DEFAULT '[]',
 		matched_word_ids_json TEXT NOT NULL DEFAULT '[]',
+		text_hash TEXT NOT NULL DEFAULT '',
 		created_at TEXT NOT NULL
 	)`,
 	`CREATE INDEX IF NOT EXISTS idx_sentences_passage ON sentences(passage_id)`,
@@ -220,13 +242,135 @@ func (s *Store) migrate(ctx context.Context) error {
 			return fmt.Errorf("migrate: %w", err)
 		}
 	}
+	// Columns added in later versions for databases created by older schema
+	// versions. CREATE TABLE IF NOT EXISTS above already includes them for new
+	// databases; these ALTER statements bring existing databases up to date.
+	columns := []struct {
+		table  string
+		column string
+		ddl    string
+	}{
+		{"users", "role", `ALTER TABLE users ADD COLUMN role TEXT NOT NULL DEFAULT 'user'`},
+		{"users", "status", `ALTER TABLE users ADD COLUMN status TEXT NOT NULL DEFAULT 'active'`},
+		{"words", "source", `ALTER TABLE words ADD COLUMN source TEXT NOT NULL DEFAULT 'seed'`},
+		{"words", "deleted", `ALTER TABLE words ADD COLUMN deleted INTEGER NOT NULL DEFAULT 0`},
+		{"grammar_points", "source", `ALTER TABLE grammar_points ADD COLUMN source TEXT NOT NULL DEFAULT 'seed'`},
+		{"grammar_points", "deleted", `ALTER TABLE grammar_points ADD COLUMN deleted INTEGER NOT NULL DEFAULT 0`},
+		{"sentences", "text_hash", `ALTER TABLE sentences ADD COLUMN text_hash TEXT NOT NULL DEFAULT ''`},
+		{"word_progress", "snoozed_until", `ALTER TABLE word_progress ADD COLUMN snoozed_until TEXT`},
+		{"wordbook", "snoozed_until", `ALTER TABLE wordbook ADD COLUMN snoozed_until TEXT`},
+	}
+	for _, c := range columns {
+		exists, err := s.columnExists(ctx, c.table, c.column)
+		if err != nil {
+			return fmt.Errorf("migrate inspect %s.%s: %w", c.table, c.column, err)
+		}
+		if exists {
+			continue
+		}
+		if _, err := s.db.ExecContext(ctx, c.ddl); err != nil {
+			return fmt.Errorf("migrate add %s.%s: %w", c.table, c.column, err)
+		}
+	}
+	// The text_hash index is created after the ALTER above so it also works on
+	// databases created before the column existed.
+	if _, err := s.db.ExecContext(ctx, `CREATE INDEX IF NOT EXISTS idx_sentences_user_text_hash ON sentences(user_id, text_hash)`); err != nil {
+		return fmt.Errorf("migrate create text_hash index: %w", err)
+	}
 	now := time.Now().UTC().Format(time.RFC3339)
-	for _, version := range []int{1, 2} {
+	for _, version := range []int{1, 2, 3, 4} {
 		if _, err := s.db.ExecContext(ctx, `INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES(?, ?)`, version, now); err != nil {
 			return fmt.Errorf("record migration %d: %w", version, err)
 		}
 	}
 	return nil
+}
+
+// backfillSentenceTextHashes fills sentences.text_hash for rows created before
+// the column existed. It is idempotent: rows that already have a hash are left
+// untouched.
+func (s *Store) backfillSentenceTextHashes(ctx context.Context) error {
+	rows, err := s.db.QueryContext(ctx, `SELECT id, text FROM sentences WHERE text_hash = ''`)
+	if err != nil {
+		return fmt.Errorf("select sentences without text_hash: %w", err)
+	}
+	type pending struct {
+		id   int64
+		hash string
+	}
+	var updates []pending
+	for rows.Next() {
+		var (
+			id   int64
+			text string
+		)
+		if err := rows.Scan(&id, &text); err != nil {
+			_ = rows.Close()
+			return fmt.Errorf("scan sentence without text_hash: %w", err)
+		}
+		updates = append(updates, pending{id: id, hash: model.TextHash(text)})
+	}
+	if err := rows.Err(); err != nil {
+		_ = rows.Close()
+		return fmt.Errorf("iterate sentences without text_hash: %w", err)
+	}
+	_ = rows.Close()
+	if len(updates) == 0 {
+		return nil
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin text_hash backfill: %w", err)
+	}
+	stmt, err := tx.PrepareContext(ctx, `UPDATE sentences SET text_hash = ? WHERE id = ?`)
+	if err != nil {
+		_ = tx.Rollback()
+		return fmt.Errorf("prepare text_hash backfill: %w", err)
+	}
+	for _, u := range updates {
+		if _, err := stmt.ExecContext(ctx, u.hash, u.id); err != nil {
+			_ = stmt.Close()
+			_ = tx.Rollback()
+			return fmt.Errorf("backfill text_hash for sentence %d: %w", u.id, err)
+		}
+	}
+	_ = stmt.Close()
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit text_hash backfill: %w", err)
+	}
+	return nil
+}
+
+// columnExists reports whether table already has the named column. It reads
+// PRAGMA table_info and fully drains the rows before returning so the single
+// connection is free for the following ALTER statement.
+func (s *Store) columnExists(ctx context.Context, table, column string) (bool, error) {
+	rows, err := s.db.QueryContext(ctx, `PRAGMA table_info(`+table+`)`)
+	if err != nil {
+		return false, err
+	}
+	defer rows.Close()
+	found := false
+	for rows.Next() {
+		var (
+			cid     int
+			name    string
+			ctype   string
+			notnull int
+			dflt    sql.NullString
+			pk      int
+		)
+		if err := rows.Scan(&cid, &name, &ctype, &notnull, &dflt, &pk); err != nil {
+			return false, err
+		}
+		if name == column {
+			found = true
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return false, err
+	}
+	return found, nil
 }
 
 // isUniqueViolation reports whether err is a SQLite UNIQUE/PRIMARY KEY

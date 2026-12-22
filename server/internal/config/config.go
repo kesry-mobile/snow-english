@@ -20,6 +20,8 @@ const (
 	DefaultSeed      = true
 	DefaultLoginRate = 20
 	DefaultLogLevel  = "info"
+	// DefaultRegistrationMode keeps the historical open-registration behavior.
+	DefaultRegistrationMode = "open"
 )
 
 // Config is the fully resolved server configuration.
@@ -44,6 +46,14 @@ type Config struct {
 	// GeneratedSecret is true when JWTSecret was generated because the
 	// environment variable was unset.
 	GeneratedSecret bool
+	// AdminUsername and AdminPassword bootstrap an admin account at startup
+	// (SNOW_ADMIN_USERNAME / SNOW_ADMIN_PASSWORD). Both empty disables it.
+	AdminUsername string
+	AdminPassword string
+	// RegistrationMode is the initial value written to
+	// app_settings.registration_mode when it does not exist yet
+	// (SNOW_REGISTRATION_MODE: open/approval/closed).
+	RegistrationMode string
 }
 
 // Load reads configuration from the process environment.
@@ -62,6 +72,7 @@ func FromEnv(getenv func(string) string) (*Config, error) {
 		Seed:        DefaultSeed,
 		LoginRate:   DefaultLoginRate,
 		LogLevel:    DefaultLogLevel,
+		RegistrationMode: DefaultRegistrationMode,
 	}
 
 	if v := strings.TrimSpace(getenv("SNOW_ADDR")); v != "" {
@@ -113,6 +124,19 @@ func FromEnv(getenv func(string) string) (*Config, error) {
 			cfg.LogLevel = strings.ToLower(v)
 		default:
 			return nil, fmt.Errorf("invalid SNOW_LOG_LEVEL %q: must be debug, info, warn or error", v)
+		}
+	}
+	cfg.AdminUsername = strings.TrimSpace(getenv("SNOW_ADMIN_USERNAME"))
+	cfg.AdminPassword = getenv("SNOW_ADMIN_PASSWORD")
+	if (cfg.AdminUsername == "") != (cfg.AdminPassword == "") {
+		return nil, fmt.Errorf("SNOW_ADMIN_USERNAME and SNOW_ADMIN_PASSWORD must be set together")
+	}
+	if v := strings.TrimSpace(getenv("SNOW_REGISTRATION_MODE")); v != "" {
+		switch strings.ToLower(v) {
+		case "open", "approval", "closed":
+			cfg.RegistrationMode = strings.ToLower(v)
+		default:
+			return nil, fmt.Errorf("invalid SNOW_REGISTRATION_MODE %q: must be open, approval or closed", v)
 		}
 	}
 	return cfg, nil

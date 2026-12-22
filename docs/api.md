@@ -57,13 +57,17 @@
 - `username`：3–32 位，`[A-Za-z0-9_]`，唯一。
 - `password`：8–128 位。
 - `displayName`：可选，默认等于 `username`。
+- 注册受服务端 `registration_mode` 控制（v0.3.0+）：
+  - `open`：正常创建 `active` 用户并返回 token；
+  - `approval`：创建 `pending` 用户，返回 `201 { "pending": true, "user": {...} }`（无 token，需管理员审核后登录）；
+  - `closed`：返回 `403 REGISTRATION_CLOSED`（"注册已关闭，请联系管理员"）。
 
 响应 `201`：
 
 ```json
 {
   "token": "<jwt>",
-  "user": { "id": 1, "username": "alice", "displayName": "Alice", "dailyGoal": 20, "createdAt": "2026-12-22T08:00:00Z" }
+  "user": { "id": 1, "username": "alice", "displayName": "Alice", "role": "user", "status": "active", "dailyGoal": 20, "createdAt": "2026-12-22T08:00:00Z" }
 }
 ```
 
@@ -75,6 +79,16 @@
 
 响应 `200`：同注册响应体（`token` + `user`）。
 
+登录错误（v0.3.0+）：
+
+| 错误码 | HTTP | 说明 |
+| --- | --- | --- |
+| `INVALID_CREDENTIALS` | 401 | 用户名或密码错误 |
+| `ACCOUNT_PENDING` | 403 | 账号待管理员审核 |
+| `ACCOUNT_DISABLED` | 403 | 账号已被禁用 |
+
+> 已签发的 token 也会在每次请求时校验用户状态；被禁用或待审核的账号立即失效。
+
 ### GET `/me`
 
 响应 `200`：
@@ -84,6 +98,8 @@
   "id": 1,
   "username": "alice",
   "displayName": "Alice",
+  "role": "user",
+  "status": "active",
   "dailyGoal": 20,
   "createdAt": "2026-12-22T08:00:00Z",
   "stats": { "streak": 3, "totalLearned": 120, "dueToday": 15 }
@@ -261,10 +277,10 @@
 ### PATCH `/wordbook/{id}`
 
 ```json
-{ "status": "mastered" }
+{ "status": "mastered", "snoozedUntil": "2027-01-21T08:00:00Z" }
 ```
 
-响应 `200`：更新后的单词本条目。
+字段均可选；`snoozedUntil` 可为 `null` 清除 snooze（v0.3.0）。响应 `200`：更新后的单词本条目（含 `snoozedUntil`）。
 
 ---
 
@@ -285,13 +301,15 @@
       "ease": 2.5,
       "repetitions": 2,
       "lapses": 0,
-      "lastReviewedAt": "2026-12-22T08:00:00Z"
+      "lastReviewedAt": "2026-12-22T08:00:00Z",
+      "snoozedUntil": null
     }
   ]
 }
 ```
 
 - `state`：`new` | `learning` | `review` | `relearning` | `mastered`。
+- `snoozedUntil`（可选，v0.3.0）：用户"已记住"后的静默截止时间（RFC3339 或 null）。
 - 单次最多 500 条；按 `(userId, wordId)` upsert。
 
 响应 `200`：
@@ -307,7 +325,7 @@
 ```json
 {
   "items": [
-    { "wordId": 101, "state": "review", "dueAt": "2026-12-25T08:00:00Z", "intervalDays": 3, "ease": 2.5, "repetitions": 2, "lapses": 0, "lastReviewedAt": "2026-12-22T08:00:00Z", "updatedAt": "2026-12-22T08:00:05Z" }
+    { "wordId": 101, "state": "review", "dueAt": "2026-12-25T08:00:00Z", "intervalDays": 3, "ease": 2.5, "repetitions": 2, "lapses": 0, "lastReviewedAt": "2026-12-22T08:00:00Z", "snoozedUntil": null, "updatedAt": "2026-12-22T08:00:05Z" }
   ],
   "nextCursor": ""
 }
@@ -448,7 +466,7 @@
 
 ### GET `/examples?word=<word>&limit=<1-20>`
 
-返回当前用户保存内容中包含该词的句子（按时间倒序），供 Android 端展示“更多例句”：
+返回当前用户保存内容中包含该词的句子（按句子重复次数降序、再按时间倒序），供 Android 端展示“更多例句”：
 
 ```json
 {
@@ -460,20 +478,92 @@
       "translation": "他们昨天放弃了这个计划。",
       "grammar": [ { "code": "past_simple", "label": "一般过去时", "explanation": "...", "evidence": "abandoned" } ],
       "sourceUrl": "https://example.com/article",
+      "occurrences": 3,
       "createdAt": "2026-12-22T08:00:00Z"
     }
   ]
 }
 ```
 
-## 8. 分页与增量约定
+### GET `/priority?limit=<1-50>`（v0.3.0）
+
+返回当前用户重复出现次数最多的单词与句子，供 Android 优先推送（默认 20 条）。单词会过滤掉已掌握（`mastered`）、处于 snooze、或未到期的复习词。详细规则见 [design/auto-save-priority.md](design/auto-save-priority.md)。
+
+```json
+{
+  "words": [
+    {
+      "word": "abandon",
+      "wordId": 261,
+      "wordbookId": 12,
+      "translation": "放弃；抛弃",
+      "phonetic": "/əˈbændən/",
+      "partOfSpeech": "v.",
+      "occurrences": 5,
+      "sentenceCount": 4,
+      "lastSeenAt": "2026-12-22T08:00:00Z"
+    }
+  ],
+  "sentences": [
+    {
+      "text": "They abandoned the plan yesterday.",
+      "translation": "他们昨天放弃了这个计划。",
+      "occurrences": 3,
+      "grammar": [ { "code": "past_simple", "label": "一般过去时", "explanation": "...", "evidence": "abandoned" } ],
+      "lastSeenAt": "2026-12-22T08:00:00Z"
+    }
+  ]
+}
+```
+
+### 单词本与进度的新增字段（v0.3.0）
+
+- `GET /wordbook` 每项增加 `frequency`（该词出现的句子数）与 `snoozedUntil`。
+- `GET /examples` 每项增加 `occurrences`（该句重复次数）。
+- `POST /progress/sync`、`GET /progress` 增加 `snoozedUntil`。
+
+## 8. 管理后台 API（v0.3.0）
+
+所有 `/api/v1/admin/*` 接口都需要 **admin 角色**的 `Authorization: Bearer <JWT>`，普通用户访问返回 `403 FORBIDDEN`。详细字段与行为见 [design/admin-ui.md](design/admin-ui.md)。
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| GET | `/admin/overview` | 用户/内容/提交/打卡统计、注册模式、版本 |
+| GET | `/admin/users?status=&q=&limit=&cursor=` | 用户列表（含每人的单词本/提交/打卡统计） |
+| POST | `/admin/users` | 创建用户（用户名、密码、显示名、角色、状态、每日目标） |
+| PATCH | `/admin/users/{id}` | 修改显示名/角色/状态/每日目标/重置密码 |
+| DELETE | `/admin/users/{id}` | 删除用户及其全部数据（不能删自己/最后一个管理员） |
+| GET | `/admin/passages?userId=&kind=&limit=&cursor=` | 所有用户的句子/文章提交 |
+| DELETE | `/admin/passages/{id}` | 删除一条提交（级联句子） |
+| GET | `/admin/wordbook?userId=&q=&limit=&cursor=` | 所有用户的单词本条目 |
+| DELETE | `/admin/wordbook/{id}` | 删除一条单词本条目 |
+| GET | `/admin/packs` | 词库包列表 |
+| GET | `/admin/words?pack=&q=&limit=&cursor=` | 单词列表（含 source） |
+| POST / PUT / DELETE | `/admin/words`、`/admin/words/{id}` | 新增/编辑/软删除单词（写入 `source=admin`） |
+| GET | `/admin/grammar?level=&q=&limit=&cursor=` | 语法点列表 |
+| POST / PUT / DELETE | `/admin/grammar`、`/admin/grammar/{id}` | 新增/编辑/软删除语法点 |
+| GET / PATCH | `/admin/settings` | 读取/修改 `registrationMode`（`open`/`approval`/`closed`） |
+
+### 静态后台入口
+
+- `GET /`、`GET /admin` → `302 /admin/`
+- `GET /admin/` → 管理后台页面（内嵌静态资源，无外部依赖）
+- `GET /admin/assets/admin.css`、`GET /admin/assets/admin.js` → 静态资源
+
+### 多用户隔离
+
+- 普通用户接口的 `user_id` 只从 JWT 解析，不能读取/修改其他用户的数据；
+- 句子/文章、单词本、进度、打卡、例句均按用户隔离；
+- 管理接口可查看全部用户数据并支持按 `userId` 筛选，仅管理员可用。
+
+## 9. 分页与增量约定
 
 - 列表接口使用 `cursor`（不透明字符串，客户端原样回传）+ `limit`。
 - 增量接口使用 `since`（RFC3339），只返回 `updatedAt > since` 的记录。
 - 排序：内容类按 `id` 升序；同步类按 `updatedAt, id` 升序。
 - `nextCursor` 为空字符串表示没有更多数据。
 
-## 9. 示例（curl）
+## 10. 示例（curl）
 
 ```bash
 BASE=http://localhost:8080/api/v1

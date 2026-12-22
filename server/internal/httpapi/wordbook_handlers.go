@@ -1,10 +1,12 @@
 package httpapi
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/kesry-mobile/snow-english/server/internal/model"
@@ -40,7 +42,10 @@ type wordbookListResponse struct {
 }
 
 type wordbookPatchRequest struct {
-	Status string `json:"status"`
+	Status *string `json:"status"`
+	// SnoozedUntil is either an RFC3339 string or null; a missing field leaves
+	// the stored value untouched while null clears it.
+	SnoozedUntil json.RawMessage `json:"snoozedUntil"`
 }
 
 func (s *Server) handleWordbookSync(w http.ResponseWriter, r *http.Request) {
@@ -153,11 +158,39 @@ func (s *Server) handleWordbookPatch(w http.ResponseWriter, r *http.Request) {
 	if !s.decodeBody(w, r, &req) {
 		return
 	}
-	if !validWordbookStatus(req.Status) {
-		s.badRequest(w, "status 只能是 new、learning 或 mastered")
+	upd := store.WordbookUpdate{}
+	if req.Status != nil {
+		if !validWordbookStatus(*req.Status) {
+			s.badRequest(w, "status 只能是 new、learning 或 mastered")
+			return
+		}
+		upd.Status = req.Status
+	}
+	if len(req.SnoozedUntil) > 0 {
+		upd.SnoozedUntilSet = true
+		if raw := strings.TrimSpace(string(req.SnoozedUntil)); raw != "null" {
+			var value string
+			if err := json.Unmarshal(req.SnoozedUntil, &value); err != nil {
+				s.badRequest(w, "snoozedUntil 需为 RFC3339 时间或 null")
+				return
+			}
+			value = strings.TrimSpace(value)
+			if value != "" {
+				parsed, err := time.Parse(time.RFC3339, value)
+				if err != nil {
+					s.badRequest(w, "snoozedUntil 需为 RFC3339 时间或 null")
+					return
+				}
+				normalized := model.FormatTime(parsed)
+				upd.SnoozedUntil = &normalized
+			}
+		}
+	}
+	if upd.Status == nil && !upd.SnoozedUntilSet {
+		s.badRequest(w, "缺少可更新的字段")
 		return
 	}
-	item, err := s.store.UpdateWordbookStatus(r.Context(), userID, id, req.Status, model.Now())
+	item, err := s.store.UpdateWordbook(r.Context(), userID, id, upd, model.Now())
 	if errors.Is(err, store.ErrNotFound) {
 		writeError(w, http.StatusNotFound, codeNotFound, "单词本条目不存在")
 		return

@@ -93,11 +93,33 @@ func (s *Server) routes() http.Handler {
 	api.HandleFunc("POST /checkins", s.requireAuth(s.handleCheckinUpsert))
 	api.HandleFunc("GET /checkins", s.requireAuth(s.handleCheckinList))
 	api.HandleFunc("GET /stats/summary", s.requireAuth(s.handleStatsSummary))
+	api.HandleFunc("GET /priority", s.requireAuth(s.handlePriority))
 
 	api.HandleFunc("POST /passages/sync", s.requireAuth(s.handlePassageSync))
 	api.HandleFunc("GET /passages", s.requireAuth(s.handlePassageList))
 	api.HandleFunc("GET /passages/{id}", s.requireAuth(s.handlePassageDetail))
 	api.HandleFunc("GET /examples", s.requireAuth(s.handleExamples))
+
+	api.HandleFunc("GET /admin/overview", s.requireAdmin(s.handleAdminOverview))
+	api.HandleFunc("GET /admin/users", s.requireAdmin(s.handleAdminUsersList))
+	api.HandleFunc("POST /admin/users", s.requireAdmin(s.handleAdminCreateUser))
+	api.HandleFunc("PATCH /admin/users/{id}", s.requireAdmin(s.handleAdminPatchUser))
+	api.HandleFunc("DELETE /admin/users/{id}", s.requireAdmin(s.handleAdminDeleteUser))
+	api.HandleFunc("GET /admin/passages", s.requireAdmin(s.handleAdminPassagesList))
+	api.HandleFunc("DELETE /admin/passages/{id}", s.requireAdmin(s.handleAdminDeletePassage))
+	api.HandleFunc("GET /admin/wordbook", s.requireAdmin(s.handleAdminWordbookList))
+	api.HandleFunc("DELETE /admin/wordbook/{id}", s.requireAdmin(s.handleAdminDeleteWordbook))
+	api.HandleFunc("GET /admin/packs", s.requireAdmin(s.handleAdminPacks))
+	api.HandleFunc("GET /admin/words", s.requireAdmin(s.handleAdminWordsList))
+	api.HandleFunc("POST /admin/words", s.requireAdmin(s.handleAdminCreateWord))
+	api.HandleFunc("PUT /admin/words/{id}", s.requireAdmin(s.handleAdminUpdateWord))
+	api.HandleFunc("DELETE /admin/words/{id}", s.requireAdmin(s.handleAdminDeleteWord))
+	api.HandleFunc("GET /admin/grammar", s.requireAdmin(s.handleAdminGrammarList))
+	api.HandleFunc("POST /admin/grammar", s.requireAdmin(s.handleAdminCreateGrammar))
+	api.HandleFunc("PUT /admin/grammar/{id}", s.requireAdmin(s.handleAdminUpdateGrammar))
+	api.HandleFunc("DELETE /admin/grammar/{id}", s.requireAdmin(s.handleAdminDeleteGrammar))
+	api.HandleFunc("GET /admin/settings", s.requireAdmin(s.handleAdminGetSettings))
+	api.HandleFunc("PATCH /admin/settings", s.requireAdmin(s.handleAdminPatchSettings))
 
 	api.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, codeNotFound, "接口不存在")
@@ -106,6 +128,14 @@ func (s *Server) routes() http.Handler {
 	root := http.NewServeMux()
 	root.HandleFunc("GET /healthz", s.handleHealthz)
 	root.Handle("/api/v1/", http.StripPrefix("/api/v1", api))
+	root.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "/admin/", http.StatusFound)
+	})
+	root.HandleFunc("GET /admin", func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "/admin/", http.StatusFound)
+	})
+	root.HandleFunc("GET /admin/", s.handleAdminIndex)
+	root.Handle("/admin/assets/", s.adminAssetsHandler())
 	root.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, codeNotFound, "接口不存在")
 	})
@@ -152,6 +182,9 @@ func (s *Server) contentVersions(ctx context.Context) (contentVersion, grammarVe
 
 // currentUser loads the authenticated user from the context user id.
 func (s *Server) currentUser(r *http.Request) (model.User, error) {
+	if u, ok := userFromContext(r.Context()); ok {
+		return u, nil
+	}
 	userID, ok := userIDFrom(r)
 	if !ok {
 		return model.User{}, errUnauthorized

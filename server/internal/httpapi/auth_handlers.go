@@ -30,6 +30,12 @@ type authResponse struct {
 	User  model.User `json:"user"`
 }
 
+type registerResponse struct {
+	Token   string     `json:"token,omitempty"`
+	Pending bool       `json:"pending,omitempty"`
+	User    model.User `json:"user"`
+}
+
 type patchMeRequest struct {
 	DisplayName *string `json:"displayName"`
 	DailyGoal   *int    `json:"dailyGoal"`
@@ -49,6 +55,15 @@ type meResponse struct {
 func (s *Server) handleRegister(w http.ResponseWriter, r *http.Request) {
 	var req registerRequest
 	if !s.decodeBody(w, r, &req) {
+		return
+	}
+	mode, err := s.store.GetRegistrationMode(r.Context())
+	if err != nil {
+		s.internalError(w, r, err)
+		return
+	}
+	if mode == model.RegistrationClosed {
+		writeError(w, http.StatusForbidden, codeRegistrationClosed, "注册已关闭，请联系管理员")
 		return
 	}
 	username := strings.TrimSpace(req.Username)
@@ -73,7 +88,18 @@ func (s *Server) handleRegister(w http.ResponseWriter, r *http.Request) {
 		s.internalError(w, r, err)
 		return
 	}
-	user, err := s.store.CreateUser(r.Context(), username, hash, displayName)
+	status := model.StatusActive
+	if mode == model.RegistrationApproval {
+		status = model.StatusPending
+	}
+	user, err := s.store.CreateUserWithOptions(r.Context(), store.NewUser{
+		Username:     username,
+		PasswordHash: hash,
+		DisplayName:  displayName,
+		Role:         model.RoleUser,
+		Status:       status,
+		DailyGoal:    model.DefaultDailyGoal,
+	})
 	if errors.Is(err, store.ErrUsernameTaken) {
 		writeError(w, http.StatusConflict, codeUsernameTaken, "用户名已被占用")
 		return
@@ -82,7 +108,16 @@ func (s *Server) handleRegister(w http.ResponseWriter, r *http.Request) {
 		s.internalError(w, r, err)
 		return
 	}
-	s.writeAuthResponse(w, r, http.StatusCreated, user)
+	if status == model.StatusPending {
+		writeJSON(w, http.StatusCreated, registerResponse{Pending: true, User: user})
+		return
+	}
+	token, err := auth.IssueToken([]byte(s.cfg.JWTSecret), s.cfg.JWTTTL, user.ID)
+	if err != nil {
+		s.internalError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, registerResponse{Token: token, User: user})
 }
 
 func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
@@ -106,6 +141,14 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	if !auth.CheckPassword(user.PasswordHash, req.Password) {
 		writeError(w, http.StatusUnauthorized, codeInvalidCredentials, "用户名或密码错误")
+		return
+	}
+	switch user.Status {
+	case model.StatusPending:
+		writeError(w, http.StatusForbidden, codeAccountPending, "账号待管理员审核")
+		return
+	case model.StatusDisabled:
+		writeError(w, http.StatusForbidden, codeAccountDisabled, "账号已被禁用")
 		return
 	}
 	s.writeAuthResponse(w, r, http.StatusOK, user)

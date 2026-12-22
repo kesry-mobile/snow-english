@@ -16,6 +16,8 @@
 | username | TEXT | UNIQUE NOT NULL | 3–32 位 `[A-Za-z0-9_]` |
 | password_hash | TEXT | NOT NULL | bcrypt |
 | display_name | TEXT | NOT NULL | 默认等于 username |
+| role | TEXT | NOT NULL DEFAULT 'user' | `user` / `admin`（v0.3.0） |
+| status | TEXT | NOT NULL DEFAULT 'active' | `active` / `pending` / `disabled`（v0.3.0） |
 | daily_goal | INTEGER | NOT NULL DEFAULT 20 | 每日目标（新学+复习） |
 | created_at | TEXT | NOT NULL | |
 | updated_at | TEXT | NOT NULL | |
@@ -47,6 +49,8 @@
 | tags_json | TEXT | NOT NULL DEFAULT '[]' | |
 | difficulty | INTEGER | NOT NULL DEFAULT 1 | 1–5 |
 | audio_url | TEXT | NOT NULL DEFAULT '' | 预留 |
+| source | TEXT | NOT NULL DEFAULT 'seed' | `seed` / `admin`（v0.3.0） |
+| deleted | INTEGER | NOT NULL DEFAULT 0 | 软删除标记（v0.3.0） |
 | version | TEXT | NOT NULL | |
 | created_at | TEXT | NOT NULL | |
 | updated_at | TEXT | NOT NULL | |
@@ -65,6 +69,8 @@
 | examples_json | TEXT | NOT NULL | `[{"en","zh"}]` |
 | tips_json | TEXT | NOT NULL DEFAULT '[]' | |
 | sort_order | INTEGER | NOT NULL DEFAULT 0 | |
+| source | TEXT | NOT NULL DEFAULT 'seed' | `seed` / `admin`（v0.3.0） |
+| deleted | INTEGER | NOT NULL DEFAULT 0 | 软删除标记（v0.3.0） |
 | version | TEXT | NOT NULL | |
 | created_at | TEXT | NOT NULL | |
 | updated_at | TEXT | NOT NULL | |
@@ -86,6 +92,7 @@
 | source_url | TEXT | NOT NULL DEFAULT '' | |
 | source | TEXT | NOT NULL DEFAULT 'extension' | `extension` / `app` |
 | status | TEXT | NOT NULL DEFAULT 'new' | `new` / `learning` / `mastered` |
+| snoozed_until | TEXT | | "已记住"静默截止时间（v0.3.0） |
 | created_at | TEXT | NOT NULL | |
 | updated_at | TEXT | NOT NULL | |
 | | | UNIQUE(user_id, client_id) | 幂等键 |
@@ -106,6 +113,7 @@
 | repetitions | INTEGER | NOT NULL DEFAULT 0 | |
 | lapses | INTEGER | NOT NULL DEFAULT 0 | |
 | last_reviewed_at | TEXT | | |
+| snoozed_until | TEXT | | "已记住"静默截止时间（v0.3.0） |
 | updated_at | TEXT | NOT NULL | |
 | | | PRIMARY KEY(user_id, word_id) | |
 | | | INDEX(user_id, due_at) | |
@@ -131,6 +139,14 @@
 | --- | --- | --- | --- |
 | key | TEXT | PK | 如 `content_version`、`grammar_version` |
 | value | TEXT | NOT NULL | |
+| updated_at | TEXT | NOT NULL | |
+
+### app_settings（v0.3.0）
+
+| 字段 | 类型 | 约束 | 说明 |
+| --- | --- | --- | --- |
+| key | TEXT | PK | 如 `registration_mode` |
+| value | TEXT | NOT NULL | `open` / `approval` / `closed` |
 | updated_at | TEXT | NOT NULL | |
 
 ### passages（v0.2.0）
@@ -167,8 +183,9 @@
 | grammar_json | TEXT | NOT NULL DEFAULT '[]' | `[{code,label,explanation,evidence}]` |
 | words_json | TEXT | NOT NULL DEFAULT '[]' | 归一化内容词 |
 | matched_word_ids_json | TEXT | NOT NULL DEFAULT '[]' | 命中词库的 words.id |
+| text_hash | TEXT | NOT NULL DEFAULT '' | 归一化句子文本 SHA-256（v0.3.0，用于重复统计） |
 | created_at | TEXT | NOT NULL | |
-| | | INDEX(passage_id), INDEX(user_id) | |
+| | | INDEX(passage_id), INDEX(user_id), INDEX(user_id, text_hash) | |
 
 ### sentence_words（v0.2.0）
 

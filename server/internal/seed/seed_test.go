@@ -2,6 +2,7 @@ package seed_test
 
 import (
 	"context"
+	"errors"
 	"path/filepath"
 	"testing"
 
@@ -292,5 +293,105 @@ func TestSeedDetectsContentChanges(t *testing.T) {
 	meta, _ := st.GetContentMeta(ctx, "content_version")
 	if meta != version {
 		t.Errorf("content_version = %q, want %q", meta, version)
+	}
+}
+
+func TestSeedProtectsAdminAndDeletedContent(t *testing.T) {
+	st := openStore(t)
+	ctx := context.Background()
+	version, err := seed.ContentVersion()
+	if err != nil {
+		t.Fatalf("ContentVersion: %v", err)
+	}
+	if err := seed.Seed(ctx, st); err != nil {
+		t.Fatalf("Seed: %v", err)
+	}
+
+	words, _, err := st.ListWords(ctx, "primary", nil, 0, 10000)
+	if err != nil || len(words) < 2 {
+		t.Fatalf("ListWords = %d words, %v", len(words), err)
+	}
+	totalWords := len(words)
+	target := words[0]
+	deleted := words[1]
+
+	custom := target
+	custom.Definitions = []model.Definition{{Pos: "n.", Meaning: "管理员自定义释义"}}
+	updated, err := st.UpdateAdminWord(ctx, target.ID, custom, version, "2026-12-22T00:00:00Z")
+	if err != nil {
+		t.Fatalf("UpdateAdminWord: %v", err)
+	}
+	if updated.Source != model.SourceAdmin || updated.Deleted {
+		t.Fatalf("updated word = %+v", updated)
+	}
+	if err := st.DeleteAdminWord(ctx, deleted.ID, "2026-12-22T00:00:00Z"); err != nil {
+		t.Fatalf("DeleteAdminWord: %v", err)
+	}
+
+	grammar, _, err := st.ListGrammar(ctx, "primary", nil, 0, 1000)
+	if err != nil || len(grammar) < 2 {
+		t.Fatalf("ListGrammar = %d, %v", len(grammar), err)
+	}
+	editedGrammarID := grammar[0].ID
+	deletedGrammarID := grammar[1].ID
+	detail, err := st.GetAdminGrammar(ctx, editedGrammarID)
+	if err != nil {
+		t.Fatalf("GetAdminGrammar: %v", err)
+	}
+	modified := detail.GrammarPoint
+	modified.Summary = "管理员自定义语法摘要"
+	if _, err := st.UpdateAdminGrammar(ctx, editedGrammarID, modified, version, "2026-12-22T00:00:00Z"); err != nil {
+		t.Fatalf("UpdateAdminGrammar: %v", err)
+	}
+	if err := st.DeleteAdminGrammar(ctx, deletedGrammarID, "2026-12-22T00:00:00Z"); err != nil {
+		t.Fatalf("DeleteAdminGrammar: %v", err)
+	}
+
+	// Reseed: admin rows keep their content, deleted seed rows stay deleted.
+	if err := seed.Seed(ctx, st); err != nil {
+		t.Fatalf("reseed: %v", err)
+	}
+
+	got, err := st.GetAdminWord(ctx, target.ID)
+	if err != nil {
+		t.Fatalf("GetAdminWord: %v", err)
+	}
+	if got.Source != model.SourceAdmin || got.Deleted || len(got.Definitions) != 1 || got.Definitions[0].Meaning != "管理员自定义释义" {
+		t.Fatalf("admin word was overwritten by seed: %+v", got)
+	}
+	if _, err := st.GetWord(ctx, deleted.ID); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("deleted seed word was restored by seed: %v", err)
+	}
+	gotDeleted, err := st.GetAdminWord(ctx, deleted.ID)
+	if err != nil || !gotDeleted.Deleted || gotDeleted.Source != model.SourceSeed {
+		t.Fatalf("deleted seed word state: %+v, %v", gotDeleted, err)
+	}
+	visible, _, err := st.ListWords(ctx, "primary", nil, 0, 10000)
+	if err != nil || len(visible) != totalWords-1 {
+		t.Fatalf("visible words after reseed = %d, want %d, err=%v", len(visible), totalWords-1, err)
+	}
+	for _, w := range visible {
+		if w.Version != version {
+			t.Errorf("word %d (%s) version = %q, want %q", w.ID, w.Headword, w.Version, version)
+		}
+	}
+
+	gotGrammar, err := st.GetAdminGrammar(ctx, editedGrammarID)
+	if err != nil {
+		t.Fatalf("GetAdminGrammar: %v", err)
+	}
+	if gotGrammar.Source != model.SourceAdmin || gotGrammar.Summary != "管理员自定义语法摘要" || gotGrammar.Deleted {
+		t.Fatalf("admin grammar was overwritten by seed: %+v", gotGrammar)
+	}
+	if _, err := st.GetGrammar(ctx, deletedGrammarID); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("deleted seed grammar was restored by seed: %v", err)
+	}
+	gotDeletedGrammar, err := st.GetAdminGrammar(ctx, deletedGrammarID)
+	if err != nil || !gotDeletedGrammar.Deleted || gotDeletedGrammar.Source != model.SourceSeed {
+		t.Fatalf("deleted seed grammar state: %+v, %v", gotDeletedGrammar, err)
+	}
+	visibleGrammar, _, err := st.ListGrammar(ctx, "primary", nil, 0, 1000)
+	if err != nil || len(visibleGrammar) != len(grammar)-1 {
+		t.Fatalf("visible grammar after reseed = %d, want %d, err=%v", len(visibleGrammar), len(grammar)-1, err)
 	}
 }

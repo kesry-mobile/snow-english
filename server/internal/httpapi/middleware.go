@@ -14,6 +14,8 @@ import (
 	"time"
 
 	"github.com/kesry-mobile/snow-english/server/internal/auth"
+	"github.com/kesry-mobile/snow-english/server/internal/model"
+	"github.com/kesry-mobile/snow-english/server/internal/store"
 )
 
 // maxBodyBytes is the request body limit enforced by limitBody.
@@ -24,12 +26,19 @@ type ctxKey int
 const (
 	userIDKey ctxKey = iota
 	requestIDKey
+	userKey
 )
 
 // userIDFrom returns the authenticated user id stored in the request context.
 func userIDFrom(r *http.Request) (int64, bool) {
 	id, ok := r.Context().Value(userIDKey).(int64)
 	return id, ok && id > 0
+}
+
+// userFromContext returns the authenticated user loaded by requireAuth.
+func userFromContext(ctx context.Context) (model.User, bool) {
+	u, ok := ctx.Value(userKey).(model.User)
+	return u, ok && u.ID > 0
 }
 
 func requestIDFrom(ctx context.Context) string {
@@ -122,13 +131,13 @@ func (s *Server) cors(next http.Handler) http.Handler {
 		if s.cfg.AllowsAnyOrigin() {
 			w.Header().Set("Access-Control-Allow-Origin", "*")
 			w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type")
-			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PATCH, OPTIONS")
+			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
 			w.Header().Set("Access-Control-Max-Age", "600")
 		} else if origin != "" && s.cfg.OriginAllowed(origin) {
 			w.Header().Set("Access-Control-Allow-Origin", origin)
 			w.Header().Add("Vary", "Origin")
 			w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type")
-			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PATCH, OPTIONS")
+			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
 			w.Header().Set("Access-Control-Max-Age", "600")
 		}
 		if r.Method == http.MethodOptions {
@@ -149,7 +158,9 @@ func (s *Server) limitBody(next http.Handler) http.Handler {
 	})
 }
 
-// requireAuth validates the Bearer JWT and stores the user id in the context.
+// requireAuth validates the Bearer JWT, loads the user and rejects accounts
+// that are pending approval or disabled. Both the user id and the user are
+// stored in the request context.
 func (s *Server) requireAuth(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		header := r.Header.Get("Authorization")
@@ -164,8 +175,43 @@ func (s *Server) requireAuth(next http.HandlerFunc) http.HandlerFunc {
 			writeError(w, http.StatusUnauthorized, codeUnauthorized, "缺少或无效的访问令牌")
 			return
 		}
-		next(w, r.WithContext(context.WithValue(r.Context(), userIDKey, userID)))
+		user, err := s.store.GetUserByID(r.Context(), userID)
+		if errors.Is(err, store.ErrNotFound) {
+			writeError(w, http.StatusUnauthorized, codeUnauthorized, "缺少或无效的访问令牌")
+			return
+		}
+		if err != nil {
+			s.internalError(w, r, err)
+			return
+		}
+		switch user.Status {
+		case model.StatusPending:
+			writeError(w, http.StatusForbidden, codeAccountPending, "账号待管理员审核")
+			return
+		case model.StatusDisabled:
+			writeError(w, http.StatusForbidden, codeAccountDisabled, "账号已被禁用")
+			return
+		}
+		ctx := context.WithValue(r.Context(), userIDKey, user.ID)
+		ctx = context.WithValue(ctx, userKey, user)
+		next(w, r.WithContext(ctx))
 	}
+}
+
+// requireAdmin requires an authenticated, active admin user.
+func (s *Server) requireAdmin(next http.HandlerFunc) http.HandlerFunc {
+	return s.requireAuth(func(w http.ResponseWriter, r *http.Request) {
+		user, ok := userFromContext(r.Context())
+		if !ok {
+			writeError(w, http.StatusUnauthorized, codeUnauthorized, "缺少或无效的访问令牌")
+			return
+		}
+		if user.Role != model.RoleAdmin {
+			writeError(w, http.StatusForbidden, codeForbidden, "需要管理员权限")
+			return
+		}
+		next(w, r)
+	})
 }
 
 // rateLimit applies the per-IP register/login budget.

@@ -16,12 +16,27 @@ type Cursor struct {
 	ID        int64
 }
 
-const wordbookColumns = `id, client_id, word, COALESCE(translation, ''), COALESCE(phonetic, ''), COALESCE(context, ''), COALESCE(source_url, ''), COALESCE(source, 'extension'), status, created_at, updated_at`
+// wordbookColumns selects a wordbook entry (aliased "w") together with its
+// snoozed_until value and its frequency: the number of the user's sentences
+// that contain the word.
+const wordbookColumns = `w.id, w.client_id, w.word, COALESCE(w.translation, ''), COALESCE(w.phonetic, ''), COALESCE(w.context, ''), COALESCE(w.source_url, ''), COALESCE(w.source, 'extension'), w.status, w.created_at, w.updated_at, COALESCE(w.snoozed_until, ''),
+	(SELECT COUNT(DISTINCT sw.sentence_id) FROM sentence_words sw WHERE sw.user_id = w.user_id AND sw.word = LOWER(w.word))`
 
 func scanWordbookItem(sc interface{ Scan(...any) error }) (model.WordbookItem, error) {
-	var it model.WordbookItem
-	err := sc.Scan(&it.ID, &it.ClientID, &it.Word, &it.Translation, &it.Phonetic, &it.Context, &it.SourceURL, &it.Source, &it.Status, &it.CreatedAt, &it.UpdatedAt)
-	return it, err
+	var (
+		it      model.WordbookItem
+		snoozed sql.NullString
+	)
+	err := sc.Scan(&it.ID, &it.ClientID, &it.Word, &it.Translation, &it.Phonetic, &it.Context,
+		&it.SourceURL, &it.Source, &it.Status, &it.CreatedAt, &it.UpdatedAt, &snoozed, &it.Frequency)
+	if err != nil {
+		return model.WordbookItem{}, err
+	}
+	if snoozed.Valid && snoozed.String != "" {
+		v := snoozed.String
+		it.SnoozedUntil = &v
+	}
+	return it, nil
 }
 
 // SyncWordbook inserts new wordbook entries for userID. Entries whose
@@ -93,21 +108,21 @@ func (s *Store) SyncWordbook(ctx context.Context, userID int64, items []model.Wo
 // ListWordbook returns a user's saved words ordered by (updated_at, id),
 // optionally filtered by status, updated_at > since and the cursor position.
 func (s *Store) ListWordbook(ctx context.Context, userID int64, status string, since *string, cursor *Cursor, limit int) ([]model.WordbookItem, bool, error) {
-	q := `SELECT ` + wordbookColumns + ` FROM wordbook WHERE user_id = ?`
+	q := `SELECT ` + wordbookColumns + ` FROM wordbook w WHERE w.user_id = ?`
 	args := []any{userID}
 	if status != "" {
-		q += ` AND status = ?`
+		q += ` AND w.status = ?`
 		args = append(args, status)
 	}
 	if since != nil {
-		q += ` AND updated_at > ?`
+		q += ` AND w.updated_at > ?`
 		args = append(args, *since)
 	}
 	if cursor != nil {
-		q += ` AND (updated_at > ? OR (updated_at = ? AND id > ?))`
+		q += ` AND (w.updated_at > ? OR (w.updated_at = ? AND w.id > ?))`
 		args = append(args, cursor.UpdatedAt, cursor.UpdatedAt, cursor.ID)
 	}
-	q += ` ORDER BY updated_at ASC, id ASC LIMIT ?`
+	q += ` ORDER BY w.updated_at ASC, w.id ASC LIMIT ?`
 	args = append(args, limit+1)
 
 	rows, err := s.db.QueryContext(ctx, q, args...)
@@ -136,7 +151,7 @@ func (s *Store) ListWordbook(ctx context.Context, userID int64, status string, s
 
 // GetWordbookItem returns a single wordbook entry owned by userID.
 func (s *Store) GetWordbookItem(ctx context.Context, userID, id int64) (model.WordbookItem, error) {
-	row := s.db.QueryRowContext(ctx, `SELECT `+wordbookColumns+` FROM wordbook WHERE id = ? AND user_id = ?`, id, userID)
+	row := s.db.QueryRowContext(ctx, `SELECT `+wordbookColumns+` FROM wordbook w WHERE w.id = ? AND w.user_id = ?`, id, userID)
 	it, err := scanWordbookItem(row)
 	if errors.Is(err, sql.ErrNoRows) {
 		return model.WordbookItem{}, ErrNotFound
@@ -147,22 +162,55 @@ func (s *Store) GetWordbookItem(ctx context.Context, userID, id int64) (model.Wo
 	return it, nil
 }
 
-// UpdateWordbookStatus changes the status of a user's wordbook entry and
-// refreshes updated_at.
-func (s *Store) UpdateWordbookStatus(ctx context.Context, userID, id int64, status, now string) (model.WordbookItem, error) {
+// WordbookUpdate holds optional edits to a wordbook entry.
+type WordbookUpdate struct {
+	Status *string
+	// SnoozedUntilSet reports whether the request explicitly set snoozedUntil
+	// (including an explicit null, which clears the column).
+	SnoozedUntilSet bool
+	SnoozedUntil    *string
+}
+
+// nullableString converts an optional string pointer into a SQL argument.
+func nullableString(v *string) any {
+	if v == nil || *v == "" {
+		return nil
+	}
+	return *v
+}
+
+// UpdateWordbook applies the provided status and/or snoozedUntil to a user's
+// wordbook entry and refreshes updated_at.
+func (s *Store) UpdateWordbook(ctx context.Context, userID, id int64, upd WordbookUpdate, now string) (model.WordbookItem, error) {
 	if now == "" {
 		now = model.Now()
 	}
-	res, err := s.db.ExecContext(ctx, `UPDATE wordbook SET status = ?, updated_at = ? WHERE id = ? AND user_id = ?`, status, now, id, userID)
+	item, err := s.GetWordbookItem(ctx, userID, id)
 	if err != nil {
-		return model.WordbookItem{}, fmt.Errorf("update wordbook item: %w", err)
+		return model.WordbookItem{}, err
 	}
-	affected, err := res.RowsAffected()
-	if err != nil {
-		return model.WordbookItem{}, fmt.Errorf("wordbook rows affected: %w", err)
+	status := item.Status
+	if upd.Status != nil {
+		status = *upd.Status
 	}
-	if affected == 0 {
-		return model.WordbookItem{}, ErrNotFound
+	if upd.SnoozedUntilSet {
+		if _, err := s.db.ExecContext(ctx,
+			`UPDATE wordbook SET status = ?, snoozed_until = ?, updated_at = ? WHERE id = ? AND user_id = ?`,
+			status, nullableString(upd.SnoozedUntil), now, id, userID); err != nil {
+			return model.WordbookItem{}, fmt.Errorf("update wordbook item: %w", err)
+		}
+	} else {
+		if _, err := s.db.ExecContext(ctx,
+			`UPDATE wordbook SET status = ?, updated_at = ? WHERE id = ? AND user_id = ?`,
+			status, now, id, userID); err != nil {
+			return model.WordbookItem{}, fmt.Errorf("update wordbook item: %w", err)
+		}
 	}
 	return s.GetWordbookItem(ctx, userID, id)
+}
+
+// UpdateWordbookStatus changes the status of a user's wordbook entry and
+// refreshes updated_at, leaving snoozed_until untouched.
+func (s *Store) UpdateWordbookStatus(ctx context.Context, userID, id int64, status, now string) (model.WordbookItem, error) {
+	return s.UpdateWordbook(ctx, userID, id, WordbookUpdate{Status: &status}, now)
 }

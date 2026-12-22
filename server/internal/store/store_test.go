@@ -2,6 +2,7 @@ package store_test
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"path/filepath"
 	"strings"
@@ -660,13 +661,59 @@ func TestMigrationsAreIdempotent(t *testing.T) {
 	if err := second.DB().QueryRow(`SELECT COUNT(*) FROM schema_migrations`).Scan(&n); err != nil {
 		t.Fatalf("select schema_migrations: %v", err)
 	}
-	if n != 2 {
-		t.Fatalf("schema_migrations rows = %d, want 2", n)
+	if n != 4 {
+		t.Fatalf("schema_migrations rows = %d, want 4", n)
 	}
-	for _, table := range []string{"passages", "sentences", "sentence_words"} {
+	for _, table := range []string{"passages", "sentences", "sentence_words", "app_settings"} {
 		var name string
 		if err := second.DB().QueryRow(`SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?`, table).Scan(&name); err != nil {
 			t.Errorf("table %s missing after migration: %v", table, err)
 		}
+	}
+	// Columns added in v0.3.0 must exist after migration.
+	columns := map[string][]string{
+		"users":          {"role", "status"},
+		"words":          {"source", "deleted"},
+		"grammar_points": {"source", "deleted"},
+		"sentences":      {"text_hash"},
+		"word_progress":  {"snoozed_until"},
+		"wordbook":       {"snoozed_until"},
+	}
+	for table, want := range columns {
+		rows, err := second.DB().Query(`PRAGMA table_info(` + table + `)`)
+		if err != nil {
+			t.Fatalf("table_info(%s): %v", table, err)
+		}
+		have := map[string]bool{}
+		for rows.Next() {
+			var (
+				cid     int
+				name    string
+				ctype   string
+				notnull int
+				dflt    sql.NullString
+				pk      int
+			)
+			if err := rows.Scan(&cid, &name, &ctype, &notnull, &dflt, &pk); err != nil {
+				rows.Close()
+				t.Fatalf("scan table_info(%s): %v", table, err)
+			}
+			have[name] = true
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			t.Fatalf("iterate table_info(%s): %v", table, err)
+		}
+		rows.Close()
+		for _, col := range want {
+			if !have[col] {
+				t.Errorf("column %s.%s missing after migration", table, col)
+			}
+		}
+	}
+	// The text_hash index must exist as well.
+	var indexName string
+	if err := second.DB().QueryRow(`SELECT name FROM sqlite_master WHERE type = 'index' AND name = 'idx_sentences_user_text_hash'`).Scan(&indexName); err != nil {
+		t.Errorf("idx_sentences_user_text_hash missing after migration: %v", err)
 	}
 }

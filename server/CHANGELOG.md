@@ -3,6 +3,34 @@
 All notable changes to the Snow English server are documented here.
 Format based on [Keep a Changelog](https://keepachangelog.com/); versioning follows [SemVer](https://semver.org/).
 
+## [0.3.0] - 2026-12-22
+
+### Added
+
+- User roles and account status: `users.role` (`user` / `admin`, default `user`) and `users.status` (`active` / `pending` / `disabled`, default `active`). Login, registration and `GET /me` responses now include `role` and `status`.
+- Per-request account validation: the auth middleware loads the user by JWT `user_id` and rejects unknown (401), pending (`403 ACCOUNT_PENDING`) and disabled (`403 ACCOUNT_DISABLED`) accounts immediately, invalidating existing tokens.
+- Registration modes stored in the new `app_settings` table (`registration_mode`): `open` (default), `approval` (new users are `pending`; `201 {pending: true, user}`, no token) and `closed` (`403 REGISTRATION_CLOSED`). Login returns `403 ACCOUNT_PENDING` / `403 ACCOUNT_DISABLED` for non-active accounts.
+- Admin bootstrap: `SNOW_ADMIN_USERNAME` + `SNOW_ADMIN_PASSWORD` create an `admin`/`active` account, or promote an existing account with that username without resetting its password (only the username is logged).
+- `SNOW_REGISTRATION_MODE` (`open` / `approval` / `closed`, default `open`) seeds `app_settings.registration_mode` only when the setting does not exist yet.
+- Admin API under `/api/v1/admin/*` (admin JWT required, normal users get `403 FORBIDDEN`):
+  - `GET /overview`, `GET/PATCH /settings`;
+  - `GET/POST /users`, `PATCH/DELETE /users/{id}` with per-user stats, password reset, last-active-admin and self protection, and transactional cascade deletion of all user data;
+  - `GET /passages`, `DELETE /passages/{id}`, `GET /wordbook`, `DELETE /wordbook/{id}` for all users with `userId`/`kind`/`q` filters and cursor pagination;
+  - `GET /packs`, `GET/POST /words`, `PUT/DELETE /words/{id}`, `GET/POST /grammar`, `PUT/DELETE /grammar/{id}`.
+- Content management columns: `words.source` / `grammar_points.source` (`seed` / `admin`, default `seed`) and `words.deleted` / `grammar_points.deleted` (soft delete, default 0). Public content endpoints (`/packs/{code}/words`, `/words/{id}`, `/grammar`, `/grammar/{id}`, manifests and example word matching) ignore soft-deleted rows. Admin creates/edits set `source=admin`, `deleted=0` and the current content version; soft-deleted rows with the same key are restored, and deleting a word removes its `word_progress` rows.
+- Seed import protection: rows with `source=admin` are never overwritten and soft-deleted seed rows are not restored by a reseed.
+- Embedded admin web UI served by the server: `GET /` and `GET /admin` redirect to `/admin/`, `GET /admin/` serves the embedded `admin_assets/index.html`, and `GET /admin/assets/*` serves the embedded CSS/JS (no external CDN).
+- Schema migration version 3: `app_settings` table plus the new `users`, `words` and `grammar_points` columns (existing databases are upgraded with idempotent `ALTER TABLE`).
+- Repetition statistics: `sentences.text_hash` (SHA-256 of the normalized sentence text) with the `(user_id, text_hash)` index, backfilled for existing rows at startup.
+- `GET /api/v1/priority?limit=` (default 20, max 50) returning the current user's most repeated `words` (with `wordId`, `wordbookId`, `translation`, `phonetic`, `partOfSpeech`, `occurrences`, `sentenceCount`, `lastSeenAt`) and `sentences` (with `occurrences`, `grammar`, `lastSeenAt`), ordered by occurrences then last seen; mastered/snoozed words and words whose progress is not due yet are excluded, sentences are not filtered.
+- "Remembered" snooze support: `word_progress.snoozed_until` and `wordbook.snoozed_until` (schema migration version 4). `POST /progress/sync` and `GET /progress` accept and return `snoozedUntil`; `PATCH /wordbook/{id}` accepts an optional `snoozedUntil` (RFC3339 or `null`) and the wordbook responses include it.
+- `GET /api/v1/wordbook` items now include `frequency` (number of the user's sentences containing the word) and `snoozedUntil`; `GET /api/v1/examples` items include `occurrences` and are ordered by repetition count first, then newest first.
+
+### Changed
+
+- CORS preflight now also allows `PUT` and `DELETE`.
+- `server/VERSION` bumped to `0.3.0`.
+
 ## [0.2.0] - 2026-12-22
 
 ### Added

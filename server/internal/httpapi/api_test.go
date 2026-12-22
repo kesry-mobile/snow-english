@@ -23,7 +23,7 @@ import (
 )
 
 const (
-	testVersion = "0.2.0"
+	testVersion = "0.3.0"
 	testCommit  = "abc1234"
 	testBuiltAt = "2026-12-22T00:00:00Z"
 	// testPassword satisfies the 8-128 character policy.
