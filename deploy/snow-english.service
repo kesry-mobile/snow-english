@@ -1,0 +1,28 @@
+[Unit]
+Description=Snow English API Server
+Documentation=https://github.com/kesry-mobile/snow-english
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=snow
+Group=snow
+EnvironmentFile=/etc/snow-english/env
+ExecStart=/opt/snow-english/snow-server
+WorkingDirectory=/var/lib/snow-english
+Restart=on-failure
+RestartSec=3
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/snow-english
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+LockPersonality=true
+
+[Install]
+WantedBy=multi-user.target

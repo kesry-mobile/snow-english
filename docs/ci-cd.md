@@ -94,3 +94,7 @@ curl -s http://localhost:8080/healthz
 ```
 
 后续可部署到用户提供的 LXC 容器，Android 端在设置中切换服务器地址即可。
+
+### 9.1 无 Docker 的原生部署
+
+容器环境不支持 Docker 时，可直接运行静态二进制并由 systemd 托管，见 [deploy/README.md](../deploy/README.md)（含 `deploy/install.sh`、`deploy/snow-english.service`、`deploy/snow-english.env.example`）。

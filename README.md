@@ -40,6 +40,7 @@ cd server && CGO_ENABLED=0 go build -o snow-server ./cmd/server && ./snow-server
 
 - 健康检查：`GET http://localhost:8080/healthz`
 - 默认监听 `:8080`，数据库 `/data/snow.db`；首次启动自动导入种子内容。
+- 无法运行 Docker 的 LXC / 裸机环境：使用 [deploy/README.md](deploy/README.md) 的原生 systemd 部署脚本。
 
 ### 浏览器扩展
 
