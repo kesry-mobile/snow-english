@@ -32,6 +32,27 @@ function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
+const MYMEMORY_INVALID_PATTERNS: readonly RegExp[] = [
+  /^MYMEMORY\b/i,
+  /^QUERY LENGTH LIMIT EXCEEDED/i,
+  /^INVALID LANGUAGE PAIR/i,
+  /^PLEASE SELECT TWO DISTINCT LANGUAGES/i,
+  /^NO QUERY SPECIFIED/i,
+];
+
+function normalizeForCompare(text: string): string {
+  return text.replace(/\s+/g, ' ').trim().toLowerCase();
+}
+
+/** 明显错误的 MyMemory 结果：空、已知警告/错误文本、或与原文相同（忽略大小写/空白）。 */
+export function isInvalidMyMemoryTranslation(source: string, translated: string): boolean {
+  const target = translated.trim();
+  if (!target) return true;
+  if (MYMEMORY_INVALID_PATTERNS.some((pattern) => pattern.test(target))) return true;
+  if (source.trim() && normalizeForCompare(source) === normalizeForCompare(target)) return true;
+  return false;
+}
+
 /** 把扩展语言代码映射为 MyMemory 语言代码；auto 时源语言使用 en。 */
 export function mapMyMemoryLang(lang: string, fallback: string): string {
   if (!lang || lang === 'auto') return fallback;
@@ -39,15 +60,21 @@ export function mapMyMemoryLang(lang: string, fallback: string): string {
   return LANG_MAP[lang] ?? lang;
 }
 
-/** 解析 MyMemory 响应。 */
-export function parseMyMemoryResponse(data: unknown): string {
+/** 解析 MyMemory 响应；传入 sourceText 时会过滤“原文=译文”等明显错误结果。 */
+export function parseMyMemoryResponse(data: unknown, sourceText?: string): string {
   if (!data || typeof data !== 'object') {
     throw new ProviderError('BAD_RESPONSE', 'MyMemory 返回格式异常', { provider: 'mymemory' });
   }
   const parsed = data as {
     responseStatus?: unknown;
     responseData?: { translatedText?: unknown } | null;
+    quotaFinished?: unknown;
   };
+  if (parsed.quotaFinished === true) {
+    throw new ProviderError('INVALID_TRANSLATION', 'MyMemory 配额已用完或返回异常', {
+      provider: 'mymemory',
+    });
+  }
   if (Number(parsed.responseStatus) !== 200) {
     throw new ProviderError('BAD_RESPONSE', `MyMemory 翻译失败（status=${String(parsed.responseStatus)}）`, {
       provider: 'mymemory',
@@ -57,7 +84,13 @@ export function parseMyMemoryResponse(data: unknown): string {
   if (typeof text !== 'string' || !text.trim()) {
     throw new ProviderError('EMPTY_RESULT', 'MyMemory 返回了空译文', { provider: 'mymemory' });
   }
-  return text.trim();
+  const result = text.trim();
+  if (isInvalidMyMemoryTranslation(sourceText ?? '', result)) {
+    throw new ProviderError('INVALID_TRANSLATION', 'MyMemory 返回了明显错误的译文', {
+      provider: 'mymemory',
+    });
+  }
+  return result;
 }
 
 async function requestMyMemoryChunk(text: string, from: string, to: string, fetchImpl: FetchLike, signal?: AbortSignal): Promise<string> {
@@ -81,7 +114,7 @@ async function requestMyMemoryChunk(text: string, from: string, to: string, fetc
   } catch (error) {
     throw new ProviderError('BAD_RESPONSE', `MyMemory 响应解析失败：${errorMessage(error)}`, { provider: 'mymemory' });
   }
-  return parseMyMemoryResponse(data);
+  return parseMyMemoryResponse(data, text);
 }
 
 async function requestMyMemory(req: ProviderRequest, fetchImpl: FetchLike): Promise<string> {

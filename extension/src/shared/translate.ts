@@ -1,10 +1,12 @@
 import {
   AUTO_PROVIDER_ORDER,
+  AUTO_WORD_PROVIDER_ORDER,
   DEFAULT_SETTINGS,
   MAX_CACHEABLE_TEXT_LENGTH,
   MAX_TEXT_LENGTH,
   TRANSLATE_CACHE_MAX_ENTRIES,
   TRANSLATE_CACHE_TTL_MS,
+  TRANSLATE_CACHE_VERSION,
 } from './constants';
 import type {
   ProviderId,
@@ -18,7 +20,8 @@ import { ProviderError } from './types';
  * 翻译调度与回退。
  *
  * - 纯函数 + 依赖注入：翻译源以 map 传入，缓存以 accessor 传入，便于单元测试。
- * - auto 顺序：bing → youdao → mymemory → chrome。
+ * - auto 顺序：句子/长文本 bing → youdao → mymemory → chrome；
+ *   单个英文单词 → 中文 youdaoDict → bing → chrome（跳过 MyMemory）。
  * - 相同 (text, to, provider) 命中缓存（TTL 7 天，最多 500 条）。
  * - 长文本（>2000 字符）按段落/句子切分后逐段翻译再拼接。
  */
@@ -70,9 +73,27 @@ function normalizeForCache(text: string): string {
   return text.replace(/\s+/g, ' ').trim();
 }
 
-/** 缓存键：(provider, to, text)，文本做空白归一化。 */
+/** 缓存键：(版本, provider, to, text)，文本做空白归一化；版本递增可使旧错误缓存失效。 */
 export function translateCacheKey(text: string, to: string, provider: ProviderSetting): string {
-  return `${provider}\u0000${to}\u0000${normalizeForCache(text)}`;
+  return `${TRANSLATE_CACHE_VERSION}\u0000${provider}\u0000${to}\u0000${normalizeForCache(text)}`;
+}
+
+/** 单个英文单词（允许内部连字符/撇号），用于选择词典优先链。 */
+export function isEnglishWord(text: string): boolean {
+  return /^[A-Za-z][A-Za-z'-]*$/.test(text.trim());
+}
+
+const CHINESE_TARGETS = new Set(['zh', 'zh-hans', 'zh-hant', 'zh-cn', 'zh-tw']);
+
+/** 目标语言是否为中文。 */
+export function isChineseTarget(to: string): boolean {
+  return CHINESE_TARGETS.has(to.toLowerCase());
+}
+
+/** auto 模式的翻译源顺序：英文单词 → 中文走高精度词典链，其余保持通用链。 */
+export function autoProviderOrder(text: string, to: string): ProviderId[] {
+  if (isEnglishWord(text) && isChineseTarget(to)) return [...AUTO_WORD_PROVIDER_ORDER];
+  return [...AUTO_PROVIDER_ORDER];
 }
 
 /**
@@ -208,7 +229,7 @@ export async function translateText(req: TranslateRequest, deps: TranslateDeps):
     return { text: cached, provider: null, requested, cached: true, key, to, from };
   }
 
-  const order: ProviderId[] = requested === 'auto' ? [...AUTO_PROVIDER_ORDER] : [requested];
+  const order: ProviderId[] = requested === 'auto' ? autoProviderOrder(raw, to) : [requested];
   const attempts: string[] = [];
   let lastProviderError: ProviderError | undefined;
 

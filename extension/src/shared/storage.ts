@@ -7,6 +7,7 @@ import {
   PROVIDER_SETTINGS,
   STORAGE_KEYS,
   TARGET_LANGS,
+  TRANSLATE_CACHE_VERSION,
   isValidServerUrl,
   normalizeServerUrl,
 } from './constants';
@@ -239,7 +240,10 @@ export async function getTranslateCache(): Promise<TranslateCache> {
   const raw = await readKey<unknown>(STORAGE_KEYS.translateCache);
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
   const cache: TranslateCache = {};
+  const prefix = `${TRANSLATE_CACHE_VERSION}\u0000`;
   for (const [key, entry] of Object.entries(raw as Record<string, unknown>)) {
+    // 旧版本缓存键（v2 之前）不再命中，等待 cleanupLegacyTranslateCache / 下次写入时清理。
+    if (!key.startsWith(prefix)) continue;
     if (!entry || typeof entry !== 'object') continue;
     const { t, ts } = entry as { t?: unknown; ts?: unknown };
     if (typeof t === 'string' && typeof ts === 'number' && Number.isFinite(ts)) {
@@ -262,6 +266,29 @@ export async function mergeTranslateCacheEntry(key: string, value: string): Prom
     const accessor = createMemoryCache(cache);
     accessor.set(key, value);
     await setTranslateCache(accessor.snapshot());
+  });
+  cacheLock = run.catch(() => undefined);
+  await run;
+}
+
+/** 清理旧版本（v2 之前）的翻译缓存条目；扩展升级/启动时调用。 */
+export async function cleanupLegacyTranslateCache(): Promise<void> {
+  const run = cacheLock.then(async () => {
+    const raw = await readKey<unknown>(STORAGE_KEYS.translateCache);
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return;
+    const cleaned: TranslateCache = {};
+    const prefix = `${TRANSLATE_CACHE_VERSION}\u0000`;
+    for (const [key, entry] of Object.entries(raw as Record<string, unknown>)) {
+      if (!key.startsWith(prefix)) continue;
+      if (!entry || typeof entry !== 'object') continue;
+      const { t, ts } = entry as { t?: unknown; ts?: unknown };
+      if (typeof t === 'string' && typeof ts === 'number' && Number.isFinite(ts)) {
+        cleaned[key] = { t, ts };
+      }
+    }
+    if (Object.keys(cleaned).length !== Object.keys(raw).length) {
+      await setTranslateCache(cleaned);
+    }
   });
   cacheLock = run.catch(() => undefined);
   await run;

@@ -1,6 +1,9 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
+  autoProviderOrder,
   createMemoryCache,
+  isChineseTarget,
+  isEnglishWord,
   splitLongText,
   translateCacheKey,
   translateText,
@@ -20,12 +23,14 @@ describe('translateText', () => {
   it('falls back in auto order bing → youdao → mymemory → chrome', async () => {
     const calls: ProviderId[] = [];
     const chrome = vi.fn<ProviderFn>(async () => 'chrome result');
+    const youdaoDict = vi.fn<ProviderFn>(async () => 'should not be used');
     const result = await translateText(
-      { text: 'hello', to: 'zh-Hans' },
+      { text: 'Hello world.', to: 'zh-Hans' },
       {
         providers: {
           bing: failingProvider('bing', calls),
           youdao: failingProvider('youdao', calls),
+          youdaoDict,
           mymemory: async () => {
             calls.push('mymemory');
             return '你好';
@@ -41,11 +46,12 @@ describe('translateText', () => {
     expect(result.cached).toBe(false);
     expect(calls).toEqual(['bing', 'youdao', 'mymemory']);
     expect(chrome).not.toHaveBeenCalled();
+    expect(youdaoDict).not.toHaveBeenCalled();
   });
 
   it('skips providers that are not available in the environment', async () => {
     const result = await translateText(
-      { text: 'hello', to: 'zh-Hans' },
+      { text: 'Hello world.', to: 'zh-Hans' },
       {
         providers: {
           mymemory: async () => '你好',
@@ -98,7 +104,7 @@ describe('translateText', () => {
   it('throws ALL_PROVIDERS_FAILED with attempt details when every provider fails', async () => {
     const calls: ProviderId[] = [];
     const error = await translateText(
-      { text: 'hello', to: 'zh-Hans' },
+      { text: 'Hello world.', to: 'zh-Hans' },
       {
         providers: {
           bing: failingProvider('bing', calls),
@@ -130,7 +136,7 @@ describe('translateText', () => {
     const youdao = vi.fn<ProviderFn>(async () => 'should not be used');
 
     const error = await translateText(
-      { text: 'hello', to: 'zh-Hans', signal: controller.signal },
+      { text: 'Hello world.', to: 'zh-Hans', signal: controller.signal },
       {
         providers: {
           bing: async () => {
@@ -147,6 +153,106 @@ describe('translateText', () => {
     expect((error as ProviderError).code).toBe('ABORTED');
     expect(calls).toEqual(['bing']);
     expect(youdao).not.toHaveBeenCalled();
+  });
+});
+
+describe('word translation provider order', () => {
+  it('detects single English words and Chinese targets', () => {
+    expect(isEnglishWord('configuration')).toBe(true);
+    expect(isEnglishWord("don't")).toBe(true);
+    expect(isEnglishWord('well-known')).toBe(true);
+    expect(isEnglishWord('Hello world')).toBe(false);
+    expect(isEnglishWord('configuration.')).toBe(false);
+    expect(isEnglishWord('配置')).toBe(false);
+
+    expect(isChineseTarget('zh-Hans')).toBe(true);
+    expect(isChineseTarget('zh-Hant')).toBe(true);
+    expect(isChineseTarget('zh-CN')).toBe(true);
+    expect(isChineseTarget('ja')).toBe(false);
+    expect(isChineseTarget('en')).toBe(false);
+
+    expect(autoProviderOrder('configuration', 'zh-Hans')).toEqual([
+      'youdaoDict',
+      'bing',
+      'chrome',
+    ]);
+    expect(autoProviderOrder('configuration', 'ja')).toEqual([
+      'bing',
+      'youdao',
+      'mymemory',
+      'chrome',
+    ]);
+    expect(autoProviderOrder('Hello world.', 'zh-Hans')).toEqual([
+      'bing',
+      'youdao',
+      'mymemory',
+      'chrome',
+    ]);
+  });
+
+  it('uses youdaoDict first for a single English word → Chinese and never calls MyMemory', async () => {
+    const calls: ProviderId[] = [];
+    const result = await translateText(
+      { text: 'configuration', to: 'zh-Hans' },
+      {
+        providers: {
+          youdaoDict: async () => {
+            calls.push('youdaoDict');
+            return 'n. 布局，构造；配置';
+          },
+          bing: async () => {
+            calls.push('bing');
+            return '必应';
+          },
+          youdao: async () => {
+            calls.push('youdao');
+            return '有道';
+          },
+          mymemory: async () => {
+            calls.push('mymemory');
+            return '和';
+          },
+          chrome: async () => {
+            calls.push('chrome');
+            return 'Chrome';
+          },
+        },
+      },
+    );
+
+    expect(result.text).toBe('n. 布局，构造；配置');
+    expect(result.provider).toBe('youdaoDict');
+    expect(result.requested).toBe('auto');
+    expect(calls).toEqual(['youdaoDict']);
+  });
+
+  it('falls back from youdaoDict to bing then chrome for words, skipping youdao and MyMemory', async () => {
+    const calls: ProviderId[] = [];
+    const result = await translateText(
+      { text: 'configuration', to: 'zh-Hans' },
+      {
+        providers: {
+          youdaoDict: failingProvider('youdaoDict', calls),
+          bing: failingProvider('bing', calls),
+          youdao: async () => {
+            calls.push('youdao');
+            return '有道';
+          },
+          mymemory: async () => {
+            calls.push('mymemory');
+            return '和';
+          },
+          chrome: async () => {
+            calls.push('chrome');
+            return 'Chrome 配置';
+          },
+        },
+      },
+    );
+
+    expect(result.text).toBe('Chrome 配置');
+    expect(result.provider).toBe('chrome');
+    expect(calls).toEqual(['youdaoDict', 'bing', 'chrome']);
   });
 });
 
@@ -208,6 +314,30 @@ describe('translate cache', () => {
     expect(translateCacheKey('hello  world', 'zh-Hans', 'bing')).toBe(
       translateCacheKey(' hello world ', 'zh-Hans', 'bing'),
     );
+  });
+
+  it('versions cache keys and ignores legacy v1 entries', async () => {
+    const key = translateCacheKey('configuration', 'zh-Hans', 'auto');
+    expect(key.startsWith('v2\u0000')).toBe(true);
+    expect(key).not.toBe('auto\u0000zh-Hans\u0000configuration');
+
+    const now = 1_000_000;
+    const legacyKey = 'auto\u0000zh-Hans\u0000configuration';
+    const cache = createMemoryCache(
+      { [legacyKey]: { t: '和', ts: now } },
+      () => now,
+    );
+    const dict = vi.fn<ProviderFn>(async () => 'n. 布局，构造；配置');
+    const result = await translateText(
+      { text: 'configuration', to: 'zh-Hans' },
+      { providers: { youdaoDict: dict }, cache },
+    );
+
+    expect(result.cached).toBe(false);
+    expect(result.provider).toBe('youdaoDict');
+    expect(result.text).toBe('n. 布局，构造；配置');
+    expect(dict).toHaveBeenCalledTimes(1);
+    expect(cache.get(key)).toBe('n. 布局，构造；配置');
   });
 
   it('keeps at most 500 cache entries, dropping the oldest', () => {

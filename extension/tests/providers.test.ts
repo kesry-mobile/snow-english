@@ -6,8 +6,18 @@ import {
   translateBing,
 } from '../src/shared/providers/bing';
 import { translateChromeBuiltin, isChromeTranslatorAvailable } from '../src/shared/providers/chromeBuiltin';
-import { parseMyMemoryResponse, translateMyMemory } from '../src/shared/providers/mymemory';
+import {
+  isInvalidMyMemoryTranslation,
+  parseMyMemoryResponse,
+  translateMyMemory,
+} from '../src/shared/providers/mymemory';
 import { parseYoudaoResponse, translateYoudao } from '../src/shared/providers/youdao';
+import {
+  YOUDAO_DICT_URL,
+  parseYoudaoDictResponse,
+  parseYoudaoDictTranslation,
+  translateYoudaoDict,
+} from '../src/shared/providers/youdaoDict';
 import type { FetchLike } from '../src/shared/types';
 import { ProviderError } from '../src/shared/types';
 
@@ -179,6 +189,33 @@ describe('youdao provider', () => {
     ).rejects.toMatchObject({ code: 'HTTP_ERROR' });
   });
 
+  it('falls back to the Youdao dictionary when the translate endpoint returns an empty result', async () => {
+    const { fetchImpl, calls } = makeFetch((url) => {
+      if (url.startsWith(YOUDAO_DICT_URL)) {
+        return jsonResponse({
+          ec: {
+            word: [
+              {
+                trs: [{ tr: [{ l: { i: ['n. 布局，构造；配置'] } }] }],
+              },
+            ],
+          },
+        });
+      }
+      return jsonResponse({ errorCode: 0, translateResult: [] });
+    });
+
+    const result = await translateYoudao(
+      { text: 'configuration', from: 'auto', to: 'zh-Hans' },
+      { fetchImpl },
+    );
+
+    expect(result).toBe('n. 布局，构造；配置');
+    expect(calls).toHaveLength(2);
+    expect(calls[0].url).toContain('fanyi.youdao.com/translate');
+    expect(calls[1].url).toBe(`${YOUDAO_DICT_URL}?q=configuration`);
+  });
+
   it('parses youdao responses and rejects error codes / empty results', () => {
     expect(
       parseYoudaoResponse({ errorCode: 0, translateResult: [[{ src: 'hi', tgt: '嗨' }]] }),
@@ -187,6 +224,85 @@ describe('youdao provider', () => {
     expect(() => parseYoudaoResponse({ errorCode: 0, translateResult: [] })).toThrow(ProviderError);
     expect(() => parseYoudaoResponse({ errorCode: 0, translateResult: 'oops' })).toThrow(ProviderError);
     expect(() => parseYoudaoResponse(null)).toThrow(ProviderError);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// 有道词典
+// ---------------------------------------------------------------------------
+
+describe('youdao dictionary provider', () => {
+  it('parses configuration definitions and phonetics', () => {
+    const data = {
+      ec: {
+        word: [
+          {
+            ukphone: 'kənˌfɪɡəˈreɪʃ(ə)n',
+            usphone: 'kənˌfɪɡjəˈreɪʃ(ə)n',
+            trs: [{ tr: [{ l: { i: ['n. 布局，构造；配置'] } }] }],
+          },
+        ],
+      },
+    };
+
+    expect(parseYoudaoDictResponse(data)).toEqual({
+      translation: 'n. 布局，构造；配置',
+      phoneticUk: 'kənˌfɪɡəˈreɪʃ(ə)n',
+      phoneticUs: 'kənˌfɪɡjəˈreɪʃ(ə)n',
+    });
+    expect(parseYoudaoDictTranslation(data)).toBe('n. 布局，构造；配置');
+  });
+
+  it('joins multiple definition entries with a Chinese semicolon and dedupes them', () => {
+    const data = {
+      ec: {
+        word: [
+          {
+            trs: [
+              { tr: [{ l: { i: ['v. 跑；', ' n. 跑步 '] } }] },
+              { tr: [{ l: { i: ['v. 跑', 'n. 跑步'] } }] },
+            ],
+          },
+        ],
+      },
+    };
+
+    expect(parseYoudaoDictTranslation(data)).toBe('v. 跑；n. 跑步');
+  });
+
+  it('GETs the jsonapi endpoint with an encoded query and returns the definition', async () => {
+    const { fetchImpl, calls } = makeFetch(() =>
+      jsonResponse({
+        ec: {
+          word: [{ trs: [{ tr: [{ l: { i: ['n. 布局，构造；配置'] } }] }] }],
+        },
+      }),
+    );
+
+    const result = await translateYoudaoDict(
+      { text: 'configuration', from: 'auto', to: 'zh-Hans' },
+      { fetchImpl },
+    );
+
+    expect(result).toBe('n. 布局，构造；配置');
+    expect(calls).toHaveLength(1);
+    expect(calls[0].url).toBe(`${YOUDAO_DICT_URL}?q=configuration`);
+    expect(calls[0].init?.method).toBe('GET');
+  });
+
+  it('rejects when the dictionary has no entry or no definitions', () => {
+    expect(() => parseYoudaoDictResponse({})).toThrow(ProviderError);
+    expect(() => parseYoudaoDictResponse({ ec: { word: [] } })).toThrow(ProviderError);
+    expect(() =>
+      parseYoudaoDictResponse({ ec: { word: [{ trs: [{ tr: [{ l: { i: ['  '] } }] }] }] } }),
+    ).toThrow(ProviderError);
+  });
+
+  it('rejects on HTTP errors', async () => {
+    const { fetchImpl } = makeFetch(() => textResponse('bad gateway', 502));
+    await expect(
+      translateYoudaoDict({ text: 'configuration', from: 'auto', to: 'zh-Hans' }, { fetchImpl }),
+    ).rejects.toMatchObject({ code: 'HTTP_ERROR' });
   });
 });
 
@@ -243,6 +359,52 @@ describe('mymemory provider', () => {
       ProviderError,
     );
     expect(() => parseMyMemoryResponse({ responseStatus: 429, responseData: {} })).toThrow(ProviderError);
+  });
+
+  it('filters translations that equal the source text or contain MyMemory warnings', async () => {
+    expect(
+      parseMyMemoryResponse(
+        { responseStatus: 200, responseData: { translatedText: 'n. 布局，构造；配置' } },
+        'configuration',
+      ),
+    ).toBe('n. 布局，构造；配置');
+    expect(() =>
+      parseMyMemoryResponse(
+        { responseStatus: 200, responseData: { translatedText: ' Configuration ' } },
+        'configuration',
+      ),
+    ).toThrow(ProviderError);
+    expect(() =>
+      parseMyMemoryResponse(
+        {
+          responseStatus: 200,
+          responseData: { translatedText: 'MYMEMORY WARNING: YOU USED ALL AVAILABLE FREE TRANSLATIONS.' },
+        },
+        'configuration',
+      ),
+    ).toThrow(ProviderError);
+    expect(() =>
+      parseMyMemoryResponse(
+        {
+          responseStatus: 200,
+          quotaFinished: true,
+          responseData: { translatedText: '你好' },
+        },
+        'hello',
+      ),
+    ).toThrow(ProviderError);
+
+    expect(isInvalidMyMemoryTranslation('configuration', 'configuration')).toBe(true);
+    expect(isInvalidMyMemoryTranslation('configuration', '   ')).toBe(true);
+    expect(isInvalidMyMemoryTranslation('configuration', 'n. 布局，构造；配置')).toBe(false);
+    expect(isInvalidMyMemoryTranslation('configuration', 'MYMEMORY WARNING: QUOTA')).toBe(true);
+
+    const { fetchImpl } = makeFetch(() =>
+      jsonResponse({ responseStatus: 200, responseData: { translatedText: 'configuration' } }),
+    );
+    await expect(
+      translateMyMemory({ text: 'configuration', from: 'auto', to: 'zh-Hans' }, { fetchImpl }),
+    ).rejects.toMatchObject({ code: 'INVALID_TRANSLATION' });
   });
 
   it('splits long text into queries of at most 400 characters', async () => {

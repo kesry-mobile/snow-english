@@ -3,6 +3,20 @@
 All notable changes to the Snow English Chrome extension are documented here.
 Format based on [Keep a Changelog](https://keepachangelog.com/); versioning follows [SemVer](https://semver.org/).
 
+## [0.3.1] - 2026-12-22
+
+### Added
+
+- Youdao dictionary source (`youdaoDict`): `GET https://dict.youdao.com/jsonapi?q=<word>`, parsing `ec.word[0].trs[].tr[].l.i[]` into definitions (e.g. `configuration` → `n. 布局，构造；配置`) and extracting `ukphone`/`usphone`.
+- Auto provider order for a single English word translated into Chinese: `youdaoDict → bing → chrome`, skipping MyMemory; sentences/long text keep `bing → youdao (translate with dictionary fallback) → mymemory → chrome`.
+
+### Changed
+
+- Youdao translate source now falls back to the Youdao dictionary when the fanyi endpoint fails or returns an empty result.
+- MyMemory results are filtered: empty/unchanged text (`source === translation`) and known MyMemory warning/error messages are rejected so the chain can fall back to another provider.
+- Translation cache keys now use a `v2` version prefix; legacy `translateCache` entries (v1) are ignored and cleaned on extension install/startup, so the old wrong `configuration` → `和` cache entry is no longer used.
+- Version bumped to `0.3.1` in `manifest.json` and `package.json` (no new permissions).
+
 ## [0.3.0] - 2026-12-22
 
 ### Added

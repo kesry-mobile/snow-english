@@ -27,6 +27,7 @@ import {
 import { bingProvider } from './shared/providers/bing';
 import { mymemoryProvider } from './shared/providers/mymemory';
 import { youdaoProvider } from './shared/providers/youdao';
+import { youdaoDictProvider } from './shared/providers/youdaoDict';
 import { createQueueItem, enqueueWord, removeByClientIds, takeBatch } from './shared/queue';
 import * as store from './shared/storage';
 import { createMemoryCache, translateText } from './shared/translate';
@@ -179,6 +180,7 @@ function createProviders(tabId: number | null): Partial<Record<ProviderId, Provi
   return {
     bing: bingProvider(),
     youdao: youdaoProvider(),
+    youdaoDict: youdaoDictProvider(),
     mymemory: mymemoryProvider(),
     chrome: async (req) => {
       if (tabId === null) {
@@ -992,6 +994,7 @@ chrome.alarms.onAlarm.addListener((alarm) => {
 chrome.runtime.onInstalled.addListener(() => {
   void setupMenus();
   void ensureAlarm();
+  void store.cleanupLegacyTranslateCache().catch(() => undefined);
   void loadPendingUpdate(currentExtensionVersion()).catch(() => undefined);
 });
 
@@ -999,6 +1002,7 @@ chrome.runtime.onStartup.addListener(() => {
   void setupMenus();
   void ensureAlarm();
   void syncNowInternal().catch(() => undefined);
+  void store.cleanupLegacyTranslateCache().catch(() => undefined);
   void loadPendingUpdate(currentExtensionVersion()).catch(() => undefined);
 });
 
