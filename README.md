@@ -52,7 +52,7 @@ npm run build     # 产物在 extension/dist
 ```
 
 Chrome 打开 `chrome://extensions` → 开启"开发者模式" → "加载已解压的扩展程序" → 选择 `extension/dist`。
-在扩展设置页填写服务器地址并登录/注册。
+在扩展设置页填写服务器地址并登录/注册。本地加载的升级步骤见 [extension/README.md](extension/README.md)。
 
 ### Android
 
