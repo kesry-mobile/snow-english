@@ -54,6 +54,10 @@ journalctl -u snow-english -f
 | `SNOW_SEED` | `true` | 启动时幂等导入种子内容 |
 | `SNOW_LOG_LEVEL` | `info` | 日志级别 |
 
+> 端口提示：`SNOW_ADDR=:18080` 这类写法会让 Go 监听所有地址（IPv4 + IPv6 双栈）。家宽/运营商环境如 8080 被占用或受限，改用 `:18080` 等高位端口即可。
+>
+> IPv6 提示：容器/主机拥有公网 IPv6 时，可直接用 `http://[IPv6地址]:端口` 访问；需在路由器/防火墙放行对应 TCP 端口。Android 端填写 IPv6 地址时使用方括号形式（v0.1.1+ 支持），扩展端可直接填写。
+
 ## 5. 升级
 
 ```bash
