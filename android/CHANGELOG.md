@@ -3,6 +3,22 @@
 All notable changes to the Snow English Android app are documented here.
 Format based on [Keep a Changelog](https://keepachangelog.com/); versioning follows [SemVer](https://semver.org/).
 
+## [0.4.0] - 2026-12-22
+
+### Added
+
+- Study navigation (v0.4.0): new "上一个" / "下一个" buttons on the study card. `StudyViewModel` keeps a browsing history; "上一个" returns to the previous card (the current unfinished card is put back at the head of the queue) and "下一个" skips the current card and advances (finishing the session and saving the duration when the queue is empty). Skips do not count as learned/reviewed/correct/wrong. Revisiting an already-rated word disables rating and "已记住" and shows a hint, so nothing is submitted or counted twice; relearn cards that reappear can be rated again.
+- Spelling check dialog (v0.4.0): per-session `spelledIds`; when the current word has not been spelled this session, "已记住" and "下一个" first open a dictation dialog showing the Chinese meaning and part of speech and asking for the English word (case-insensitive). A correct spelling records the word and performs the original action ("已记住" keeps the 30-day snooze; "下一个" skips ahead), a wrong spelling shows a retry hint, and cancel does nothing. Words already spelled this session are not asked again.
+- Unit tests for the navigation/history logic (`StudyNavigator`), the dictation policy (`SpellingPolicy`) and pure TTS policy (`TtsPolicy`).
+
+### Fixed
+
+- TTS silence (v0.4.0): added `<queries><intent><action android:name="android.intent.action.TTS_SERVICE"/></intent></queries>` to `AndroidManifest.xml` for Android 11+ package visibility. Rewrote `TtsManager`: requests made before the engine initialization callback are cached (`pendingText`) and spoken automatically once ready; sets `AudioAttributes(USAGE_MEDIA, CONTENT_TYPE_SPEECH)`; tries `Locale.US` and falls back to `Locale.ENGLISH` while checking the `setLanguage` result; applies speech rate and pitch; logs initialization, language and `speak` failures instead of silently dropping them; `shutdown` cleans up the engine and pending text. Study, quiz and settings pronunciation calls all use this manager.
+
+### Changed
+
+- Version bumped to 0.4.0 (versionCode 400).
+
 ## [0.3.0] - 2026-12-22
 
 ### Added

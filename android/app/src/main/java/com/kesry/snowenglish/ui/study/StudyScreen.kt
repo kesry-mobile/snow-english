@@ -17,12 +17,16 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Done
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.VolumeUp
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ElevatedCard
@@ -32,6 +36,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -41,12 +46,15 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -130,10 +138,22 @@ fun StudySessionScreen(
                 container = container,
                 onReveal = viewModel::reveal,
                 onRate = viewModel::rate,
-                onRemember = viewModel::remember,
+                onRemember = viewModel::requestRemember,
+                onPrevious = viewModel::previous,
+                onNext = viewModel::requestNext,
                 modifier = Modifier.padding(padding),
             )
         }
+    }
+
+    // v0.4.0：默写弹窗（“已记住”/“下一个”在当前词本轮未拼写过时触发）
+    val spelling = state.spelling
+    if (spelling != null) {
+        SpellingDialog(
+            prompt = spelling,
+            onConfirm = viewModel::submitSpelling,
+            onCancel = viewModel::cancelSpelling,
+        )
     }
 }
 
@@ -144,6 +164,8 @@ private fun StudyContent(
     onReveal: () -> Unit,
     onRate: (Rating) -> Unit,
     onRemember: () -> Unit,
+    onPrevious: () -> Unit,
+    onNext: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val word = state.current ?: return
@@ -231,6 +253,17 @@ private fun StudyContent(
             Spacer(Modifier.height(8.dp))
         }
 
+        if (state.currentRated) {
+            Text(
+                text = "该词本轮已评价或已记住，评分与“已记住”已禁用，可点击“上一个/下一个”浏览。",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Spacer(Modifier.height(6.dp))
+        }
+
         if (!state.showAnswer) {
             Button(
                 onClick = onReveal,
@@ -248,7 +281,7 @@ private fun StudyContent(
                     caption = "10 分钟后重来",
                     containerColor = MaterialTheme.colorScheme.error,
                     contentColor = MaterialTheme.colorScheme.onError,
-                    enabled = !state.saving,
+                    enabled = !state.saving && !state.remembering && !state.currentRated,
                     modifier = Modifier.weight(1f),
                     onClick = { onRate(Rating.AGAIN) },
                 )
@@ -257,7 +290,7 @@ private fun StudyContent(
                     caption = "缩短间隔",
                     containerColor = MaterialTheme.colorScheme.tertiary,
                     contentColor = MaterialTheme.colorScheme.onTertiary,
-                    enabled = !state.saving,
+                    enabled = !state.saving && !state.remembering && !state.currentRated,
                     modifier = Modifier.weight(1f),
                     onClick = { onRate(Rating.HARD) },
                 )
@@ -266,17 +299,17 @@ private fun StudyContent(
                     caption = "按记忆曲线",
                     containerColor = MaterialTheme.colorScheme.primary,
                     contentColor = MaterialTheme.colorScheme.onPrimary,
-                    enabled = !state.saving,
+                    enabled = !state.saving && !state.remembering && !state.currentRated,
                     modifier = Modifier.weight(1f),
                     onClick = { onRate(Rating.GOOD) },
                 )
             }
         }
-        // v0.3.0：已记住（30 天内不再推送）——无需自评即可跳过该词
+        // v0.3.0：已记住（30 天内不再推送）——无需自评即可跳过该词；v0.4.0 先默写
         Spacer(Modifier.height(2.dp))
         TextButton(
             onClick = onRemember,
-            enabled = !state.saving && !state.remembering,
+            enabled = !state.saving && !state.remembering && !state.currentRated,
             modifier = Modifier.fillMaxWidth(),
         ) {
             Icon(
@@ -287,8 +320,121 @@ private fun StudyContent(
             Spacer(Modifier.width(6.dp))
             Text("已记住（30 天内不再推送）")
         }
+
+        // v0.4.0：上一个 / 下一个
+        Spacer(Modifier.height(2.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            OutlinedButton(
+                onClick = onPrevious,
+                enabled = state.canGoPrevious && !state.saving && !state.remembering,
+                modifier = Modifier.weight(1f),
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp),
+                )
+                Spacer(Modifier.width(6.dp))
+                Text("上一个")
+            }
+            OutlinedButton(
+                onClick = onNext,
+                enabled = !state.saving && !state.remembering,
+                modifier = Modifier.weight(1f),
+            ) {
+                Text("下一个")
+                Spacer(Modifier.width(6.dp))
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.ArrowForward,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+        }
         Spacer(Modifier.height(8.dp))
     }
+}
+
+/**
+ * 默写弹窗（v0.4.0）：显示词性与中文释义，输入英文单词（忽略大小写）。
+ * 拼写错误提示重试；取消不做任何动作。
+ */
+@Composable
+private fun SpellingDialog(
+    prompt: SpellingPrompt,
+    onConfirm: (String) -> Unit,
+    onCancel: () -> Unit,
+) {
+    var input by remember(prompt.word.id) { mutableStateOf("") }
+    val pos = prompt.word.partOfSpeech.ifBlank {
+        prompt.word.definitions.firstOrNull { it.pos.isNotBlank() }?.pos.orEmpty()
+    }
+    val meaning = prompt.word.meaning.ifBlank {
+        prompt.word.definitions.firstOrNull()?.meaning.orEmpty()
+    }
+    AlertDialog(
+        onDismissRequest = onCancel,
+        title = {
+            Text(
+                when (prompt.action) {
+                    SpellingAction.REMEMBER -> "默写后标记已记住"
+                    SpellingAction.NEXT -> "默写后进入下一个"
+                },
+            )
+        },
+        text = {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Text(
+                    text = "根据中文释义写出英文单词（不区分大小写）：",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(Modifier.height(10.dp))
+                if (pos.isNotBlank()) {
+                    Text(
+                        text = pos,
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                }
+                Text(
+                    text = meaning.ifBlank { "（暂无释义）" },
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                )
+                Spacer(Modifier.height(12.dp))
+                OutlinedTextField(
+                    value = input,
+                    onValueChange = { input = it },
+                    label = { Text("输入英文单词") },
+                    singleLine = true,
+                    isError = prompt.wrong,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                if (prompt.wrong) {
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = "拼写不正确，请重试",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = { onConfirm(input) },
+                enabled = input.isNotBlank(),
+            ) { Text("确认") }
+        },
+        dismissButton = {
+            TextButton(onClick = onCancel) { Text("取消") }
+        },
+    )
 }
 
 @Composable
