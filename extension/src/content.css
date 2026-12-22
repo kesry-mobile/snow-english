@@ -74,7 +74,8 @@
 .snow-card[hidden],
 .snow-toast[hidden],
 .snow-status[hidden],
-.snow-source[hidden] {
+.snow-source[hidden],
+.snow-btn[hidden] {
   display: none !important;
 }
 

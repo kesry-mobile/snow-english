@@ -65,6 +65,10 @@ func TestProtectedEndpointsRequireAuth(t *testing.T) {
 		{http.MethodPost, "/api/v1/checkins", map[string]any{"date": "2026-12-22"}},
 		{http.MethodGet, "/api/v1/checkins", nil},
 		{http.MethodGet, "/api/v1/stats/summary", nil},
+		{http.MethodPost, "/api/v1/passages/sync", map[string]any{"items": []any{}}},
+		{http.MethodGet, "/api/v1/passages", nil},
+		{http.MethodGet, "/api/v1/passages/1", nil},
+		{http.MethodGet, "/api/v1/examples?word=abandon", nil},
 	}
 	for _, ep := range endpoints {
 		resp := env.do(ep.method, ep.path, "", ep.body)

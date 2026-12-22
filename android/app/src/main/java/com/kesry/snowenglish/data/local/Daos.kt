@@ -251,3 +251,36 @@ interface MetaDao {
     @Query("DELETE FROM meta")
     suspend fun clear()
 }
+
+/** 更多例句缓存 DAO：按单词读取（时间倒序），网络拉取成功后整词替换。 */
+@Dao
+interface SentenceExampleDao {
+    @Query(
+        """
+        SELECT * FROM sentence_examples
+        WHERE word = :word
+        ORDER BY createdAt DESC, sentenceId DESC
+        LIMIT :limit
+        """,
+    )
+    fun observeByWord(word: String, limit: Int): Flow<List<SentenceExampleEntity>>
+
+    @Query(
+        """
+        SELECT * FROM sentence_examples
+        WHERE word = :word
+        ORDER BY createdAt DESC, sentenceId DESC
+        LIMIT :limit
+        """,
+    )
+    suspend fun getByWord(word: String, limit: Int): List<SentenceExampleEntity>
+
+    @Upsert
+    suspend fun upsertAll(items: List<SentenceExampleEntity>)
+
+    @Query("DELETE FROM sentence_examples WHERE word = :word")
+    suspend fun deleteByWord(word: String)
+
+    @Query("DELETE FROM sentence_examples")
+    suspend fun clear()
+}

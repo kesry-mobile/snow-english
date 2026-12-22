@@ -133,6 +133,58 @@
 | value | TEXT | NOT NULL | |
 | updated_at | TEXT | NOT NULL | |
 
+### passages（v0.2.0）
+
+扩展端保存的整句/整篇文章。
+
+| 字段 | 类型 | 约束 | 说明 |
+| --- | --- | --- | --- |
+| id | INTEGER | PK | |
+| user_id | INTEGER | NOT NULL REFERENCES users(id) | |
+| client_id | TEXT | NOT NULL | 幂等键 |
+| kind | TEXT | NOT NULL | `sentence` / `article` |
+| title | TEXT | NOT NULL DEFAULT '' | |
+| source_url | TEXT | NOT NULL DEFAULT '' | |
+| translation | TEXT | NOT NULL DEFAULT '' | 译文拼接 |
+| sentence_count | INTEGER | NOT NULL DEFAULT 0 | |
+| word_count | INTEGER | NOT NULL DEFAULT 0 | 去重词数 |
+| grammar_count | INTEGER | NOT NULL DEFAULT 0 | 语法命中总数 |
+| created_at | TEXT | NOT NULL | |
+| updated_at | TEXT | NOT NULL | |
+| | | UNIQUE(user_id, client_id) | 幂等 |
+| | | INDEX(user_id, updated_at) | |
+
+### sentences（v0.2.0）
+
+| 字段 | 类型 | 约束 | 说明 |
+| --- | --- | --- | --- |
+| id | INTEGER | PK | |
+| passage_id | INTEGER | NOT NULL REFERENCES passages(id) | |
+| user_id | INTEGER | NOT NULL REFERENCES users(id) | |
+| position | INTEGER | NOT NULL | 句序 |
+| text | TEXT | NOT NULL | 原句 |
+| translation | TEXT | NOT NULL DEFAULT '' | 句译文 |
+| grammar_json | TEXT | NOT NULL DEFAULT '[]' | `[{code,label,explanation,evidence}]` |
+| words_json | TEXT | NOT NULL DEFAULT '[]' | 归一化内容词 |
+| matched_word_ids_json | TEXT | NOT NULL DEFAULT '[]' | 命中词库的 words.id |
+| created_at | TEXT | NOT NULL | |
+| | | INDEX(passage_id), INDEX(user_id) | |
+
+### sentence_words（v0.2.0）
+
+句子与归一化单词的倒排表，用于 `/examples?word=`。
+
+| 字段 | 类型 | 约束 | 说明 |
+| --- | --- | --- | --- |
+| id | INTEGER | PK | |
+| sentence_id | INTEGER | NOT NULL REFERENCES sentences(id) | |
+| user_id | INTEGER | NOT NULL REFERENCES users(id) | |
+| word | TEXT | NOT NULL | 归一化词形 |
+| created_at | TEXT | NOT NULL | |
+| | | INDEX(user_id, word), INDEX(sentence_id) | |
+
+> `wordbook` 在 `collectWords=true` 时自动写入：`client_id = "auto:<lemma>"`、`source = "extension"`，已存在同名词则跳过。
+
 ## 2. 关系图
 
 ```mermaid
@@ -142,6 +194,9 @@ erDiagram
     users ||--o{ checkins : has
     word_packs ||--o{ words : contains
     words ||--o{ word_progress : tracked_by
+    users ||--o{ passages : saves
+    passages ||--o{ sentences : contains
+    sentences ||--o{ sentence_words : indexes
 
     users {
         int id PK

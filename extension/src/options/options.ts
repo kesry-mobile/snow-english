@@ -47,6 +47,7 @@ const els = {
   authMessage: byId<HTMLParagraphElement>('auth-message'),
   connectionMessage: byId<HTMLParagraphElement>('connection-message'),
   pendingCount: byId<HTMLSpanElement>('pending-count'),
+  pendingPassages: byId<HTMLSpanElement>('pending-passages'),
   lastSync: byId<HTMLSpanElement>('last-sync'),
   targetLang: byId<HTMLSelectElement>('target-lang'),
   provider: byId<HTMLSelectElement>('provider'),
@@ -174,7 +175,16 @@ async function refreshStatus(prefill = false): Promise<void> {
     return;
   }
   statusData = result.data;
-  const { loggedIn, username, pending, lastSync, serverUrl, settings } = result.data;
+  const {
+    loggedIn,
+    username,
+    pending,
+    pendingSentences,
+    pendingArticles,
+    lastSync,
+    serverUrl,
+    settings,
+  } = result.data;
 
   els.accountStatus.textContent = loggedIn
     ? `已登录：${username || '未知用户'}（${serverUrl}）`
@@ -184,6 +194,8 @@ async function refreshStatus(prefill = false): Promise<void> {
   els.accountPill.classList.add(loggedIn ? 'pill-ok' : 'pill-muted');
   els.logoutBtn.hidden = !loggedIn;
   els.pendingCount.textContent = String(pending);
+  els.pendingPassages.textContent = `${pendingSentences}/${pendingArticles}`;
+  els.pendingPassages.title = `待同步句子 ${pendingSentences} 条、文章 ${pendingArticles} 篇`;
   els.lastSync.textContent = formatLastSync(lastSync);
   els.lastSync.title = lastSync ? new Date(lastSync.at).toLocaleString('zh-CN') : '';
 

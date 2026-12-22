@@ -1,5 +1,6 @@
 import {
   DEFAULT_SETTINGS,
+  MAX_PASSAGE_QUEUE_SIZE,
   MAX_QUEUE_SIZE,
   MAX_SYNC_INTERVAL_MIN,
   MIN_SYNC_INTERVAL_MIN,
@@ -13,6 +14,9 @@ import { createMemoryCache } from './translate';
 import type {
   AuthState,
   LastSync,
+  PassageKind,
+  PassageQueueItem,
+  PassageSegment,
   PendingUpdate,
   ProviderSetting,
   QueueItem,
@@ -159,6 +163,76 @@ export async function updateQueue<T>(
 }
 
 // ---------------------------------------------------------------------------
+// passageQueue（句子/整篇文章离线队列）
+// ---------------------------------------------------------------------------
+
+function isPassageKind(value: unknown): value is PassageKind {
+  return value === 'sentence' || value === 'article';
+}
+
+function normalizeStoredPassage(value: unknown): PassageQueueItem | null {
+  if (!value || typeof value !== 'object') return null;
+  const raw = value as Partial<PassageQueueItem>;
+  if (typeof raw.clientId !== 'string' || !raw.clientId) return null;
+  if (!isPassageKind(raw.kind)) return null;
+
+  const rawSegments = Array.isArray(raw.segments) ? raw.segments : [];
+  const segments: PassageSegment[] = [];
+  for (const entry of rawSegments) {
+    if (!entry || typeof entry !== 'object') continue;
+    const text = (entry as { text?: unknown }).text;
+    const translation = (entry as { translation?: unknown }).translation;
+    if (typeof text !== 'string' || !text.trim()) continue;
+    segments.push({
+      text: text.trim(),
+      translation: typeof translation === 'string' ? translation.trim() : '',
+    });
+  }
+  if (segments.length === 0) return null;
+
+  return {
+    clientId: raw.clientId,
+    kind: raw.kind,
+    title: typeof raw.title === 'string' ? raw.title : '',
+    sourceUrl: typeof raw.sourceUrl === 'string' ? raw.sourceUrl : '',
+    segments,
+    collectWords: raw.collectWords !== false,
+    capturedAt: typeof raw.capturedAt === 'string' ? raw.capturedAt : new Date(0).toISOString(),
+  };
+}
+
+export async function getPassageQueue(): Promise<PassageQueueItem[]> {
+  const raw = await readKey<unknown>(STORAGE_KEYS.passageQueue);
+  if (!Array.isArray(raw)) return [];
+  const items: PassageQueueItem[] = [];
+  for (const entry of raw) {
+    const normalized = normalizeStoredPassage(entry);
+    if (normalized) items.push(normalized);
+  }
+  return items;
+}
+
+export async function setPassageQueue(queue: readonly PassageQueueItem[]): Promise<void> {
+  await writeKey(STORAGE_KEYS.passageQueue, queue.slice(-MAX_PASSAGE_QUEUE_SIZE));
+}
+
+let passageQueueLock: Promise<unknown> = Promise.resolve();
+
+/** 串行化的 passageQueue 读改写（避免并发保存/同步丢失更新）。 */
+export async function updatePassageQueue<T>(
+  mutator: (queue: PassageQueueItem[]) => { queue: PassageQueueItem[]; meta: T },
+): Promise<T> {
+  const run = passageQueueLock.then(async () => {
+    const current = await getPassageQueue();
+    const { queue, meta } = mutator(current);
+    await setPassageQueue(queue);
+    return meta;
+  });
+  passageQueueLock = run.catch(() => undefined);
+  return run;
+}
+
+// ---------------------------------------------------------------------------
 // translateCache
 // ---------------------------------------------------------------------------
 
@@ -206,6 +280,8 @@ export async function getLastSync(): Promise<LastSync | null> {
     ok: Boolean(raw.ok),
     ...(typeof raw.error === 'string' ? { error: raw.error } : {}),
     ...(typeof raw.synced === 'number' ? { synced: raw.synced } : {}),
+    ...(typeof raw.syncedWords === 'number' ? { syncedWords: raw.syncedWords } : {}),
+    ...(typeof raw.syncedPassages === 'number' ? { syncedPassages: raw.syncedPassages } : {}),
   };
 }
 

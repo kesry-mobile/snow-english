@@ -144,3 +144,25 @@ data class UserInfo(
     val totalLearned: Int = 0,
     val dueToday: Int = 0,
 )
+
+/** 例句中识别出的语法点（来自服务端分析结果）。 */
+data class ExampleGrammar(
+    val code: String = "",
+    val label: String = "",
+    val explanation: String = "",
+    val evidence: String = "",
+) {
+    /** 卡片上展示的标签文字：优先中文 label，缺失时回退 code。 */
+    val displayLabel: String get() = label.ifBlank { code }
+}
+
+/** 服务端保存的句子例句（“更多例句”），按时间倒序展示。 */
+data class SentenceExample(
+    val sentenceId: Long,
+    val passageId: Long = 0L,
+    val text: String,
+    val translation: String = "",
+    val grammar: List<ExampleGrammar> = emptyList(),
+    val sourceUrl: String = "",
+    val createdAt: Long = 0L,
+)

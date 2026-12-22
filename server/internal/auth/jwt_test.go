@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"encoding/base64"
 	"strconv"
 	"strings"
 	"testing"
@@ -62,13 +63,15 @@ func TestParseTokenTampered(t *testing.T) {
 	}
 
 	// A modified signature must also be rejected.
-	sig := []byte(parts[2])
-	if sig[len(sig)-1] == 'A' {
-		sig[len(sig)-1] = 'B'
-	} else {
-		sig[len(sig)-1] = 'A'
+	// Flip a decoded signature byte rather than a base64 character: changing
+	// only the trailing unused padding bits of the last character would decode
+	// to the same signature bytes and not actually tamper with it.
+	sig, err := base64.RawURLEncoding.DecodeString(parts[2])
+	if err != nil {
+		t.Fatalf("decode signature: %v", err)
 	}
-	badSig := parts[0] + "." + parts[1] + "." + string(sig)
+	sig[0] ^= 0xff
+	badSig := parts[0] + "." + parts[1] + "." + base64.RawURLEncoding.EncodeToString(sig)
 	if _, err := ParseToken(testSecret, badSig); err == nil {
 		t.Fatalf("ParseToken accepted a tampered signature")
 	}

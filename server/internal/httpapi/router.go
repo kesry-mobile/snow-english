@@ -94,6 +94,11 @@ func (s *Server) routes() http.Handler {
 	api.HandleFunc("GET /checkins", s.requireAuth(s.handleCheckinList))
 	api.HandleFunc("GET /stats/summary", s.requireAuth(s.handleStatsSummary))
 
+	api.HandleFunc("POST /passages/sync", s.requireAuth(s.handlePassageSync))
+	api.HandleFunc("GET /passages", s.requireAuth(s.handlePassageList))
+	api.HandleFunc("GET /passages/{id}", s.requireAuth(s.handlePassageDetail))
+	api.HandleFunc("GET /examples", s.requireAuth(s.handleExamples))
+
 	api.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, codeNotFound, "接口不存在")
 	})

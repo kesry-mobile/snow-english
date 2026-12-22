@@ -109,3 +109,20 @@ data class MetaEntity(
     @PrimaryKey val key: String,
     val value: String,
 )
+
+/**
+ * 单词“更多例句”本地缓存（v0.2.0）。
+ * 主键 (word, sentenceId)：word 为小写归一化后的查询词；grammar 以 JSON 数组存储。
+ */
+@Entity(tableName = "sentence_examples", primaryKeys = ["word", "sentenceId"])
+data class SentenceExampleEntity(
+    val word: String,
+    val sentenceId: Long,
+    val passageId: Long,
+    val text: String,
+    val translation: String,
+    val grammarJson: String,
+    val sourceUrl: String,
+    val createdAt: Long,
+    val updatedAt: Long,
+)

@@ -2,10 +2,13 @@ package com.kesry.snowenglish.ui.study
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.kesry.snowenglish.data.repo.ExampleMerge
 import com.kesry.snowenglish.data.repo.SessionMode
 import com.kesry.snowenglish.di.AppContainer
+import com.kesry.snowenglish.domain.model.SentenceExample
 import com.kesry.snowenglish.domain.model.Word
 import com.kesry.snowenglish.domain.srs.Rating
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -18,6 +21,8 @@ import kotlinx.coroutines.launch
  * - 自评 忘记/模糊/记得 → SrsScheduler；忘记的词本轮末尾重学（每个词最多 2 次）；
  * - 每个词首次自评计入 learned/reviewed，每次自评计入正确/错误；
  * - 会话结束写入当日时长并生成打卡待同步项。
+ * - “更多例句”：卡片出现时先展示本地缓存，再向 GET /examples 拉取（最多 3 条）并刷新缓存；
+ *   离线/失败时保留缓存内容。
  */
 class StudyViewModel(private val container: AppContainer) : ViewModel() {
     data class UiState(
@@ -36,6 +41,8 @@ class StudyViewModel(private val container: AppContainer) : ViewModel() {
         val durationSec: Int = 0,
         val saving: Boolean = false,
         val error: String? = null,
+        val examples: List<SentenceExample> = emptyList(),
+        val examplesLoading: Boolean = false,
     )
 
     private val _uiState = MutableStateFlow(UiState())
@@ -46,6 +53,7 @@ class StudyViewModel(private val container: AppContainer) : ViewModel() {
     private val seenWords = mutableSetOf<Long>()
     private var sessionStart = 0L
     private var started = false
+    private var examplesJob: Job? = null
 
     fun start(mode: SessionMode) {
         if (started) return
@@ -75,7 +83,12 @@ class StudyViewModel(private val container: AppContainer) : ViewModel() {
                     empty = first == null,
                     durationSec = 0,
                     error = null,
+                    examples = emptyList(),
+                    examplesLoading = false,
                 )
+            }
+            if (first != null) {
+                loadExamples(first)
             }
         }
     }
@@ -121,6 +134,7 @@ class StudyViewModel(private val container: AppContainer) : ViewModel() {
             val wrong = state.wrong + if (outcome.correct) 0 else 1
 
             if (next == null) {
+                examplesJob?.cancel()
                 val duration = ((now - sessionStart) / 1000L).toInt().coerceAtLeast(0)
                 runCatching { container.studyRepository.finishSession(duration) }
                 _uiState.update {
@@ -135,6 +149,8 @@ class StudyViewModel(private val container: AppContainer) : ViewModel() {
                         correct = correct,
                         wrong = wrong,
                         durationSec = duration,
+                        examples = emptyList(),
+                        examplesLoading = false,
                     )
                 }
             } else {
@@ -148,6 +164,38 @@ class StudyViewModel(private val container: AppContainer) : ViewModel() {
                         reviewed = reviewed,
                         correct = correct,
                         wrong = wrong,
+                    )
+                }
+                // 换到新词才重新拉取例句；同一个词本轮重学（忘记后再次出现）沿用已加载的例句
+                if (next.id != word.id) {
+                    loadExamples(next)
+                }
+            }
+        }
+    }
+
+    /**
+     * 加载“更多例句”：先展示本地缓存（离线可用），再请求网络刷新（成功写缓存）。
+     * 结果只在当前词未变化时写回界面，避免快速切换时旧请求覆盖新词。
+     */
+    private fun loadExamples(word: Word) {
+        examplesJob?.cancel()
+        _uiState.update { it.copy(examples = emptyList(), examplesLoading = true) }
+        examplesJob = viewModelScope.launch {
+            val cached = runCatching {
+                container.exampleRepository.cachedExamples(word.headword, ExampleMerge.MAX_EXAMPLES)
+            }.getOrDefault(emptyList())
+            if (cached.isNotEmpty() && _uiState.value.current?.id == word.id) {
+                _uiState.update { it.copy(examples = cached) }
+            }
+            val result = runCatching {
+                container.exampleRepository.loadExamples(word.headword, ExampleMerge.MAX_EXAMPLES)
+            }.getOrNull()
+            if (_uiState.value.current?.id == word.id) {
+                _uiState.update {
+                    it.copy(
+                        examples = (result?.examples ?: cached).take(ExampleMerge.MAX_EXAMPLES),
+                        examplesLoading = false,
                     )
                 }
             }

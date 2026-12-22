@@ -4,6 +4,8 @@ import android.content.Context
 import androidx.room.Database
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
     entities = [
@@ -15,8 +17,9 @@ import androidx.room.RoomDatabase
         DailyStatsEntity::class,
         PendingEntity::class,
         MetaEntity::class,
+        SentenceExampleEntity::class,
     ],
-    version = 1,
+    version = 2,
     exportSchema = false,
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -36,11 +39,36 @@ abstract class AppDatabase : RoomDatabase() {
 
     abstract fun metaDao(): MetaDao
 
+    abstract fun sentenceExampleDao(): SentenceExampleDao
+
     companion object {
         private const val DB_NAME = "snow-english.db"
 
+        /**
+         * v1 → v2：新增“更多例句”缓存表。只建新表，保留既有学习进度、词库、单词本等数据。
+         * 建表语句与 [SentenceExampleEntity] 的 Room 生成结构保持一致。
+         */
+        val MIGRATION_1_2: Migration = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `sentence_examples` (" +
+                        "`word` TEXT NOT NULL, " +
+                        "`sentenceId` INTEGER NOT NULL, " +
+                        "`passageId` INTEGER NOT NULL, " +
+                        "`text` TEXT NOT NULL, " +
+                        "`translation` TEXT NOT NULL, " +
+                        "`grammarJson` TEXT NOT NULL, " +
+                        "`sourceUrl` TEXT NOT NULL, " +
+                        "`createdAt` INTEGER NOT NULL, " +
+                        "`updatedAt` INTEGER NOT NULL, " +
+                        "PRIMARY KEY(`word`, `sentenceId`))",
+                )
+            }
+        }
+
         fun build(context: Context): AppDatabase =
             Room.databaseBuilder(context.applicationContext, AppDatabase::class.java, DB_NAME)
+                .addMigrations(MIGRATION_1_2)
                 .fallbackToDestructiveMigration()
                 .build()
     }

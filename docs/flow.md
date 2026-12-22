@@ -240,3 +240,29 @@ flowchart TD
     H -- Android --> J[浏览器打开 APK 下载地址<br/>安装覆盖（需同签名）<br/>DataStore/Room 数据保留]
     B -- 网络错误/限流 --> K[显示可读错误提示，可重试]
 ```
+
+## 12. 整句 / 整篇文章保存与分析流程（v0.2.0）
+
+```mermaid
+flowchart TD
+    A[扩展：划词翻译 / 整页翻译] --> B{保存内容}
+    B -- 保存句子 --> C[savePassage kind=sentence<br/>segments=[text, translation]]
+    B -- 保存整篇 --> D[收集已翻译块 segments<br/>savePassage kind=article]
+    C --> E{已登录且服务端可达?}
+    D --> E
+    E -- 否 --> F[写入 passageQueue 本地队列]
+    E -- 是 --> G[POST /api/v1/passages/sync]
+    F --> G
+    G --> H[服务端：切分句子]
+    H --> I[识别语法点 DetectGrammar]
+    I --> J[提取单词 ExtractWords]
+    J --> K[匹配词库 words<br/>命中 wordId]
+    K --> L[保存 passages / sentences / sentence_words]
+    L --> M{collectWords?}
+    M -- 是 --> N[去重写入 wordbook<br/>clientId=auto:lemma]
+    M -- 否 --> O[跳过]
+    N --> P[返回分析摘要]
+    O --> P
+    P --> Q[扩展显示：句子数/单词数/语法点数]
+    Q --> R[Android：单词卡片<br/>GET /examples?word= 展示更多例句]
+```

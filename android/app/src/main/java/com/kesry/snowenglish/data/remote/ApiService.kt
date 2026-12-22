@@ -65,4 +65,11 @@ interface ApiService {
 
     @GET("stats/summary")
     suspend fun statsSummary(): StatsSummaryDto
+
+    /** 当前用户保存内容中包含该词的句子（按时间倒序，最多 limit 条）。 */
+    @GET("examples")
+    suspend fun examples(
+        @Query("word") word: String,
+        @Query("limit") limit: Int = 3,
+    ): ExamplesResponse
 }

@@ -376,14 +376,104 @@
 
 ---
 
-## 7. 分页与增量约定
+## 7. 句子与整篇文章分析（v0.2.0）
+
+扩展端可把翻译过的**整句**或**整篇文章**（原文 + 译文）保存到服务端。服务端按句切分、识别语法点、提取单词，并把句子保存为可供 Android 展示的例句。详细规则见 [design/passage-analysis.md](design/passage-analysis.md)。
+
+### POST `/passages/sync`
+
+请求（单次最多 20 条；`segments` 可省略，改用 `text` + `translation`）：
+
+```json
+{
+  "items": [
+    {
+      "clientId": "8f0f8c1e-6d2a-4f6e-9a3b-2f0c1d2e3f40",
+      "kind": "sentence",
+      "title": "",
+      "sourceUrl": "https://example.com/article",
+      "segments": [
+        { "text": "They abandoned the plan yesterday.", "translation": "他们昨天放弃了这个计划。" }
+      ],
+      "collectWords": true,
+      "capturedAt": "2026-12-22T08:00:00Z"
+    }
+  ]
+}
+```
+
+- `kind`：`sentence` | `article`；`collectWords` 默认 `true`（提取的词自动加入单词本，已存在则跳过）。
+- 幂等：`(user_id, clientId)` 重复返回 `status: "duplicate"` 与已有 id。
+
+响应 `200`：
+
+```json
+{
+  "accepted": 1,
+  "duplicates": 0,
+  "items": [
+    {
+      "clientId": "8f0f8c1e-6d2a-4f6e-9a3b-2f0c1d2e3f40",
+      "id": 12,
+      "status": "created",
+      "kind": "sentence",
+      "sentenceCount": 1,
+      "wordCount": 5,
+      "grammarCount": 2,
+      "collectedWords": 4,
+      "sentences": [
+        {
+          "id": 31,
+          "text": "They abandoned the plan yesterday.",
+          "translation": "他们昨天放弃了这个计划。",
+          "grammar": [
+            { "code": "past_simple", "label": "一般过去时", "explanation": "表示过去发生的动作或状态。", "evidence": "abandoned" }
+          ],
+          "words": ["abandon", "plan", "yesterday"],
+          "matchedWordIds": [101]
+        }
+      ]
+    }
+  ]
+}
+```
+
+### GET `/passages?kind=<sentence|article>&limit=<1-100>&cursor=<opaque>`
+
+返回当前用户的保存记录摘要（`id`、`kind`、`title`、`sourceUrl`、`preview`、`sentenceCount`、`wordCount`、`grammarCount`、`createdAt`、`updatedAt`），按 `updatedAt` 倒序。
+
+### GET `/passages/{id}`
+
+返回单条记录的完整分析（含 `sentences` 数组，结构同上）。
+
+### GET `/examples?word=<word>&limit=<1-20>`
+
+返回当前用户保存内容中包含该词的句子（按时间倒序），供 Android 端展示“更多例句”：
+
+```json
+{
+  "items": [
+    {
+      "sentenceId": 31,
+      "passageId": 12,
+      "text": "They abandoned the plan yesterday.",
+      "translation": "他们昨天放弃了这个计划。",
+      "grammar": [ { "code": "past_simple", "label": "一般过去时", "explanation": "...", "evidence": "abandoned" } ],
+      "sourceUrl": "https://example.com/article",
+      "createdAt": "2026-12-22T08:00:00Z"
+    }
+  ]
+}
+```
+
+## 8. 分页与增量约定
 
 - 列表接口使用 `cursor`（不透明字符串，客户端原样回传）+ `limit`。
 - 增量接口使用 `since`（RFC3339），只返回 `updatedAt > since` 的记录。
 - 排序：内容类按 `id` 升序；同步类按 `updatedAt, id` 升序。
 - `nextCursor` 为空字符串表示没有更多数据。
 
-## 8. 示例（curl）
+## 9. 示例（curl）
 
 ```bash
 BASE=http://localhost:8080/api/v1

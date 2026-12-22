@@ -1,8 +1,18 @@
-import { SERVER_REQUEST_TIMEOUT_MS, normalizeServerUrl } from './constants';
+import {
+  PASSAGE_SYNC_BATCH_SIZE,
+  SERVER_REQUEST_TIMEOUT_MS,
+  normalizeServerUrl,
+} from './constants';
 import type {
   AuthResponse,
   FetchLike,
   HealthResponse,
+  PassageAnalysisSentence,
+  PassageGrammarHit,
+  PassageKind,
+  PassageQueueItem,
+  PassageSyncResponse,
+  PassageSyncResponseItem,
   QueueItem,
   SyncResponse,
   SyncResponseItem,
@@ -202,6 +212,115 @@ export async function syncWordbook(
     duplicates: typeof parsed.duplicates === 'number' ? parsed.duplicates : 0,
     items: responseItems,
   };
+}
+
+// ---------------------------------------------------------------------------
+// 句子 / 整篇文章同步（v0.2.0）
+// ---------------------------------------------------------------------------
+
+function asString(value: unknown): string {
+  return typeof value === 'string' ? value : '';
+}
+
+function asNumber(value: unknown): number {
+  return typeof value === 'number' && Number.isFinite(value) ? value : 0;
+}
+
+function asPassageKind(value: unknown): PassageKind | undefined {
+  return value === 'sentence' || value === 'article' ? value : undefined;
+}
+
+/** 解析 POST /passages/sync 响应；格式非法时抛 ApiError(BAD_RESPONSE)。 */
+export function parsePassageSyncResponse(data: unknown): PassageSyncResponse {
+  const parsed = data as { items?: unknown; accepted?: unknown; duplicates?: unknown } | null;
+  if (!parsed || typeof parsed !== 'object' || !Array.isArray(parsed.items)) {
+    throw new ApiError('BAD_RESPONSE', '服务端句子分析响应格式异常', 200);
+  }
+
+  const items: PassageSyncResponseItem[] = [];
+  for (const raw of parsed.items as unknown[]) {
+    if (!raw || typeof raw !== 'object') continue;
+    const item = raw as Record<string, unknown>;
+    if (typeof item.clientId !== 'string' || !item.clientId) continue;
+
+    const sentencesRaw = Array.isArray(item.sentences) ? item.sentences : [];
+    const sentences: PassageAnalysisSentence[] = [];
+    for (const sentenceRaw of sentencesRaw) {
+      if (!sentenceRaw || typeof sentenceRaw !== 'object') continue;
+      const sentence = sentenceRaw as Record<string, unknown>;
+      const grammarRaw = Array.isArray(sentence.grammar) ? sentence.grammar : [];
+      const grammar: PassageGrammarHit[] = [];
+      for (const hitRaw of grammarRaw) {
+        if (!hitRaw || typeof hitRaw !== 'object') continue;
+        const hit = hitRaw as Record<string, unknown>;
+        grammar.push({
+          code: asString(hit.code),
+          label: asString(hit.label),
+          explanation: asString(hit.explanation),
+          evidence: asString(hit.evidence),
+        });
+      }
+      const words = Array.isArray(sentence.words)
+        ? sentence.words.filter((word): word is string => typeof word === 'string')
+        : [];
+      const matchedWordIds = Array.isArray(sentence.matchedWordIds)
+        ? sentence.matchedWordIds.filter((id): id is number => typeof id === 'number')
+        : [];
+      sentences.push({
+        id: asNumber(sentence.id),
+        text: asString(sentence.text),
+        translation: asString(sentence.translation),
+        grammar,
+        words,
+        matchedWordIds,
+      });
+    }
+
+    const kind = asPassageKind(item.kind);
+    items.push({
+      clientId: item.clientId,
+      id: asNumber(item.id),
+      status: asString(item.status),
+      ...(kind ? { kind } : {}),
+      sentenceCount: asNumber(item.sentenceCount),
+      wordCount: asNumber(item.wordCount),
+      grammarCount: asNumber(item.grammarCount),
+      collectedWords: asNumber(item.collectedWords),
+      sentences,
+    });
+  }
+
+  return {
+    accepted: asNumber(parsed.accepted),
+    duplicates: asNumber(parsed.duplicates),
+    items,
+  };
+}
+
+/**
+ * 同步句子/整篇文章（单次最多 20 条，由调用方分批；这里再做一次上限保护）。
+ * 200 响应按 items 的 clientId 出队，并返回分析摘要（句子数/单词数/语法点数）。
+ */
+export async function syncPassages(
+  serverUrl: string,
+  token: string,
+  items: readonly PassageQueueItem[],
+  options: RequestOptions = {},
+): Promise<PassageSyncResponse> {
+  if (items.length === 0) return { accepted: 0, duplicates: 0, items: [] };
+  if (items.length > PASSAGE_SYNC_BATCH_SIZE) {
+    throw new ApiError(
+      'BAD_REQUEST',
+      `单次最多同步 ${PASSAGE_SYNC_BATCH_SIZE} 条句子/文章`,
+      400,
+    );
+  }
+  const data = await request<unknown>(
+    `${apiBase(serverUrl)}/passages/sync`,
+    jsonInit({ items }, token),
+    options,
+  );
+  return parsePassageSyncResponse(data);
 }
 
 /** 健康检查：GET {serverUrl}/healthz（不在 /api/v1 下，无需鉴权）。 */

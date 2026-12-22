@@ -113,6 +113,7 @@ class AuthRepository(
         db.dailyStatsDao().clear()
         db.pendingDao().clear()
         db.metaDao().clear()
+        db.sentenceExampleDao().clear()
         prefs.setCurrentPack("")
     }
 }

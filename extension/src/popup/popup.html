@@ -36,7 +36,11 @@
         <div class="stats">
           <div class="stat">
             <span id="pending-count" class="stat-value">0</span>
-            <span class="stat-label">待同步</span>
+            <span class="stat-label">待同步单词</span>
+          </div>
+          <div class="stat">
+            <span id="pending-passages" class="stat-value">0/0</span>
+            <span class="stat-label">句子/文章</span>
           </div>
           <div class="stat stat-wide">
             <span id="last-sync" class="stat-value stat-small">—</span>
@@ -87,16 +91,18 @@
           <button id="page-translate" class="button button-primary" type="button">翻译整页</button>
           <button id="page-stop" class="button" type="button" disabled>停止</button>
           <button id="page-restore" class="button" type="button" disabled>恢复原文</button>
+          <button id="page-save-article" class="button" type="button" disabled>保存整篇</button>
         </div>
+        <p id="article-message" class="message" role="status" hidden></p>
         <p id="page-message" class="message" role="status" hidden></p>
       </section>
 
       <section class="panel" aria-labelledby="update-title">
         <div class="panel-head">
           <h2 id="update-title">版本与更新</h2>
-          <span id="update-pill" class="pill pill-muted">v0.1.1</span>
+          <span id="update-pill" class="pill pill-muted">v0.2.0</span>
         </div>
-        <p class="meta-line">当前版本：<span id="current-version">0.1.1</span> · 更新源：GitHub Releases</p>
+        <p class="meta-line">当前版本：<span id="current-version">0.2.0</span> · 更新源：GitHub Releases</p>
         <p id="update-info" class="meta-line">点击“检查更新”查询最新版本。</p>
         <div class="button-row">
           <button id="check-update" class="button" type="button">检查更新</button>
@@ -109,7 +115,7 @@
       </section>
 
       <footer class="app-footer">
-        <span>v<span id="version">0.1.1</span></span>
+        <span>v<span id="version">0.2.0</span></span>
         <span>免费翻译 · 无需 API Key</span>
       </footer>
     </main>

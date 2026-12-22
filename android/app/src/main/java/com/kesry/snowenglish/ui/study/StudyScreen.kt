@@ -4,6 +4,8 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -30,6 +32,7 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -44,6 +47,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.kesry.snowenglish.data.repo.SessionMode
 import com.kesry.snowenglish.di.AppContainer
+import com.kesry.snowenglish.domain.model.SentenceExample
 import com.kesry.snowenglish.domain.model.Word
 import com.kesry.snowenglish.domain.srs.Rating
 import com.kesry.snowenglish.ui.LocalAppContainer
@@ -200,6 +204,7 @@ private fun StudyContent(
                     HorizontalDivider()
                     Spacer(Modifier.height(12.dp))
                     WordBack(word = word)
+                    MoreExamplesSection(examples = state.examples, loading = state.examplesLoading)
                 }
             }
         }
@@ -410,3 +415,87 @@ private fun SessionResult(
         ) { Text("返回") }
     }
 }
+
+/**
+ * 学习卡片背面的“更多例句”区域（v0.2.0）：最多 3 条服务端保存的句子，
+ * 展示英文句子、中文译文与语法标签；加载中且暂无缓存时给出提示。
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun MoreExamplesSection(
+    examples: List<SentenceExample>,
+    loading: Boolean,
+) {
+    if (examples.isEmpty() && !loading) return
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 16.dp),
+    ) {
+        Text(
+            text = "更多例句",
+            style = MaterialTheme.typography.titleSmall,
+            color = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        if (examples.isEmpty()) {
+            Spacer(Modifier.height(4.dp))
+            Text(
+                text = "正在加载更多例句…",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            return@Column
+        }
+        examples.take(MAX_MORE_EXAMPLES).forEach { example ->
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 10.dp),
+            ) {
+                Text(
+                    text = example.text,
+                    style = MaterialTheme.typography.bodyLarge,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                if (example.translation.isNotBlank()) {
+                    Text(
+                        text = example.translation,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+                val tags = example.grammar
+                    .map { it.displayLabel }
+                    .filter { it.isNotBlank() }
+                    .distinct()
+                if (tags.isNotEmpty()) {
+                    Spacer(Modifier.height(4.dp))
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        tags.forEach { tag ->
+                            Surface(
+                                color = MaterialTheme.colorScheme.tertiaryContainer,
+                                shape = RoundedCornerShape(6.dp),
+                            ) {
+                                Text(
+                                    text = tag,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+private const val MAX_MORE_EXAMPLES = 3

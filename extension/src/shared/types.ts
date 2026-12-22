@@ -68,6 +68,8 @@ export interface LastSync {
   ok: boolean;
   error?: string;
   synced?: number;
+  syncedWords?: number;
+  syncedPassages?: number;
 }
 
 export interface ApiErrorShape {
@@ -152,6 +154,10 @@ export interface StatusData {
   username: string | null;
   serverUrl: string;
   pending: number;
+  /** 待同步的句子/文章数量（passageQueue）。 */
+  pendingPassages: number;
+  pendingSentences: number;
+  pendingArticles: number;
   lastSync: LastSync | null;
   settings: Settings;
 }
@@ -171,6 +177,113 @@ export interface SyncNowResult {
   synced: number;
   pending: number;
   loginRequired?: boolean;
+  syncedWords?: number;
+  syncedPassages?: number;
+  pendingWords?: number;
+  pendingPassages?: number;
+  /** 本次同步中服务端返回的句子/文章分析摘要。 */
+  passageSummaries?: PassageSummary[];
+}
+
+// ---------------------------------------------------------------------------
+// 句子 / 整篇文章保存与同步（v0.2.0）
+// ---------------------------------------------------------------------------
+
+export type PassageKind = 'sentence' | 'article';
+
+export interface PassageSegment {
+  text: string;
+  translation: string;
+}
+
+export interface SavePassageInput {
+  kind: PassageKind;
+  title?: string;
+  sourceUrl?: string;
+  segments?: PassageSegment[];
+  /** 单段简写：segments 为空时使用 text + translation。 */
+  text?: string;
+  translation?: string;
+  collectWords?: boolean;
+}
+
+export interface PassageQueueItem {
+  clientId: string;
+  kind: PassageKind;
+  title: string;
+  sourceUrl: string;
+  segments: PassageSegment[];
+  collectWords: boolean;
+  capturedAt: string;
+}
+
+export interface PassageGrammarHit {
+  code: string;
+  label: string;
+  explanation: string;
+  evidence: string;
+}
+
+export interface PassageAnalysisSentence {
+  id: number;
+  text: string;
+  translation: string;
+  grammar: PassageGrammarHit[];
+  words: string[];
+  matchedWordIds: number[];
+}
+
+export interface PassageSyncResponseItem {
+  clientId: string;
+  id: number;
+  status: string;
+  kind?: PassageKind;
+  sentenceCount: number;
+  wordCount: number;
+  grammarCount: number;
+  collectedWords: number;
+  sentences: PassageAnalysisSentence[];
+}
+
+export interface PassageSyncResponse {
+  accepted: number;
+  duplicates: number;
+  items: PassageSyncResponseItem[];
+}
+
+export interface PassageSummary {
+  clientId: string;
+  id: number | null;
+  status: string;
+  kind: PassageKind;
+  sentenceCount: number;
+  wordCount: number;
+  grammarCount: number;
+  collectedWords: number;
+}
+
+export interface SavePassageResult {
+  added: boolean;
+  duplicate: boolean;
+  pending: number;
+  synced: boolean;
+  loginRequired: boolean;
+  dropped: number;
+  /** 本次保存的分析摘要（服务端返回；离线/未登录时为 null）。 */
+  analysis: PassageSummary | null;
+}
+
+export interface PassageQueueStats {
+  total: number;
+  sentences: number;
+  articles: number;
+}
+
+/** content script 收集到的整页已翻译块。 */
+export interface PagePassagePayload {
+  title: string;
+  sourceUrl: string;
+  segments: PassageSegment[];
 }
 
 export interface LoginResult {
@@ -296,6 +409,17 @@ export type Message =
   | { type: 'saveSettings'; settings: Partial<Settings> }
   | { type: 'checkUpdate' }
   | { type: 'applyUpdate' }
+  | {
+      type: 'savePassage';
+      kind: PassageKind;
+      title?: string;
+      sourceUrl?: string;
+      segments?: PassageSegment[];
+      text?: string;
+      translation?: string;
+      collectWords?: boolean;
+    }
+  | { type: 'collectPassages'; tabId?: number }
   // background → content script
   | { type: 'translateWithChrome'; text: string; from?: string; to?: string }
   | { type: 'translateSelection'; text: string; fromMenu?: boolean }
@@ -321,6 +445,8 @@ const BACKGROUND_MESSAGE_TYPES: ReadonlySet<string> = new Set([
   'saveSettings',
   'checkUpdate',
   'applyUpdate',
+  'savePassage',
+  'collectPassages',
 ]);
 
 export function isBackgroundMessage(message: unknown): message is Message {

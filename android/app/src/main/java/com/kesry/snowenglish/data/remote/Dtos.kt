@@ -252,3 +252,29 @@ data class StatsSummaryDto(
     val today: DayStatsDto = DayStatsDto(),
     val last7Days: List<DayStatsDto> = emptyList(),
 )
+
+// ── 更多例句（v0.2.0，见 docs/design/passage-analysis.md 第 2 节） ──────
+
+@Serializable
+data class ExampleGrammarDto(
+    val code: String = "",
+    val label: String = "",
+    val explanation: String = "",
+    val evidence: String = "",
+)
+
+@Serializable
+data class SentenceExampleDto(
+    val sentenceId: Long = 0,
+    val passageId: Long = 0,
+    val text: String = "",
+    val translation: String = "",
+    val grammar: List<ExampleGrammarDto> = emptyList(),
+    val sourceUrl: String = "",
+    val createdAt: String = "",
+)
+
+@Serializable
+data class ExamplesResponse(
+    val items: List<SentenceExampleDto> = emptyList(),
+)

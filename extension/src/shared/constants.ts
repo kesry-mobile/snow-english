@@ -7,7 +7,7 @@ import type {
 } from './types';
 
 /** 扩展版本号需与 manifest.json / package.json 保持一致（CI 会校验后两者）。 */
-export const EXTENSION_VERSION = '0.1.1';
+export const EXTENSION_VERSION = '0.2.0';
 
 export const STORAGE_KEYS = {
   settings: 'settings',
@@ -16,6 +16,7 @@ export const STORAGE_KEYS = {
   translateCache: 'translateCache',
   lastSync: 'lastSync',
   pendingUpdate: 'pendingUpdate',
+  passageQueue: 'passageQueue',
 } as const;
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -71,6 +72,19 @@ export const PAGE_TRANSLATE_CONCURRENCY = 3;
 export const MAX_QUEUE_SIZE = 2000;
 
 export const SYNC_BATCH_SIZE = 100;
+
+/** 句子/整篇文章队列：单次同步 ≤20 条，队列上限 100 条（单条最大 20000 字符）。 */
+export const PASSAGE_SYNC_BATCH_SIZE = 20;
+
+export const MAX_PASSAGE_QUEUE_SIZE = 100;
+
+export const MAX_PASSAGE_SEGMENTS = 200;
+
+export const MAX_PASSAGE_TEXT_LENGTH = 20_000;
+
+export const MAX_PASSAGE_TITLE_LENGTH = 200;
+
+export const MAX_PASSAGE_SOURCE_URL_LENGTH = 2000;
 
 export const TRANSLATE_CACHE_MAX_ENTRIES = 500;
 

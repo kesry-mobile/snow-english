@@ -12,6 +12,7 @@
 | [design/server.md](design/server.md) | 服务端详细设计 |
 | [design/android.md](design/android.md) | Android 端详细设计 |
 | [design/extension.md](design/extension.md) | 浏览器扩展详细设计 |
+| [design/passage-analysis.md](design/passage-analysis.md) | 整句/整篇文章分析：语法、句子、单词与例句（v0.2.0） |
 
 ## 阅读顺序
 

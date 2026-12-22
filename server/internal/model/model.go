@@ -242,3 +242,96 @@ type StatsSummary struct {
 	Today         TodayStats `json:"today"`
 	Last7Days     []DayStats `json:"last7Days"`
 }
+
+// GrammarHit is one detected grammar point of a sentence.
+type GrammarHit struct {
+	Code        string `json:"code"`
+	Label       string `json:"label"`
+	Explanation string `json:"explanation"`
+	Evidence    string `json:"evidence"`
+}
+
+// PassageSegment is one paragraph/block of a saved sentence or article.
+type PassageSegment struct {
+	Text        string `json:"text"`
+	Translation string `json:"translation"`
+}
+
+// PassageInput is one entry of a POST /passages/sync request.
+type PassageInput struct {
+	ClientID     string           `json:"clientId"`
+	Kind         string           `json:"kind"`
+	Title        string           `json:"title"`
+	SourceURL    string           `json:"sourceUrl"`
+	Segments     []PassageSegment `json:"segments"`
+	Text         string           `json:"text"`
+	Translation  string           `json:"translation"`
+	CollectWords *bool            `json:"collectWords"`
+	CapturedAt   string           `json:"capturedAt"`
+}
+
+// SentenceDetail is a stored sentence with its analysis.
+type SentenceDetail struct {
+	ID             int64        `json:"id"`
+	Text           string       `json:"text"`
+	Translation    string       `json:"translation"`
+	Grammar        []GrammarHit `json:"grammar"`
+	Words          []string     `json:"words"`
+	MatchedWordIDs []int64      `json:"matchedWordIds"`
+}
+
+// PassageSyncResult is the per-item result of POST /passages/sync.
+type PassageSyncResult struct {
+	ClientID       string           `json:"clientId"`
+	ID             int64            `json:"id"`
+	Status         string           `json:"status"`
+	Kind           string           `json:"kind"`
+	SentenceCount  int              `json:"sentenceCount"`
+	WordCount      int              `json:"wordCount"`
+	GrammarCount   int              `json:"grammarCount"`
+	CollectedWords int              `json:"collectedWords"`
+	Sentences      []SentenceDetail `json:"sentences"`
+}
+
+// PassageSummary is one entry of GET /passages.
+type PassageSummary struct {
+	ID            int64  `json:"id"`
+	Kind          string `json:"kind"`
+	Title         string `json:"title"`
+	SourceURL     string `json:"sourceUrl"`
+	Preview       string `json:"preview"`
+	SentenceCount int    `json:"sentenceCount"`
+	WordCount     int    `json:"wordCount"`
+	GrammarCount  int    `json:"grammarCount"`
+	CreatedAt     string `json:"createdAt"`
+	UpdatedAt     string `json:"updatedAt"`
+}
+
+// PassageDetail is the full analysis returned by GET /passages/{id} and for
+// duplicate items of POST /passages/sync.
+type PassageDetail struct {
+	ID            int64            `json:"id"`
+	ClientID      string           `json:"clientId"`
+	Kind          string           `json:"kind"`
+	Title         string           `json:"title"`
+	SourceURL     string           `json:"sourceUrl"`
+	Translation   string           `json:"translation"`
+	Preview       string           `json:"preview"`
+	SentenceCount int              `json:"sentenceCount"`
+	WordCount     int              `json:"wordCount"`
+	GrammarCount  int              `json:"grammarCount"`
+	CreatedAt     string           `json:"createdAt"`
+	UpdatedAt     string           `json:"updatedAt"`
+	Sentences     []SentenceDetail `json:"sentences"`
+}
+
+// ExampleItem is one entry of GET /examples.
+type ExampleItem struct {
+	SentenceID  int64        `json:"sentenceId"`
+	PassageID   int64        `json:"passageId"`
+	Text        string       `json:"text"`
+	Translation string       `json:"translation"`
+	Grammar     []GrammarHit `json:"grammar"`
+	SourceURL   string       `json:"sourceUrl"`
+	CreatedAt   string       `json:"createdAt"`
+}

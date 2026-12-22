@@ -660,7 +660,13 @@ func TestMigrationsAreIdempotent(t *testing.T) {
 	if err := second.DB().QueryRow(`SELECT COUNT(*) FROM schema_migrations`).Scan(&n); err != nil {
 		t.Fatalf("select schema_migrations: %v", err)
 	}
-	if n != 1 {
-		t.Fatalf("schema_migrations rows = %d, want 1", n)
+	if n != 2 {
+		t.Fatalf("schema_migrations rows = %d, want 2", n)
+	}
+	for _, table := range []string{"passages", "sentences", "sentence_words"} {
+		var name string
+		if err := second.DB().QueryRow(`SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?`, table).Scan(&name); err != nil {
+			t.Errorf("table %s missing after migration: %v", table, err)
+		}
 	}
 }

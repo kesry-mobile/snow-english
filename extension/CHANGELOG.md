@@ -3,6 +3,22 @@
 All notable changes to the Snow English Chrome extension are documented here.
 Format based on [Keep a Changelog](https://keepachangelog.com/); versioning follows [SemVer](https://semver.org/).
 
+## [0.2.0] - 2026-12-22
+
+### Added
+
+- Save whole sentences and full-page articles for server-side analysis:
+  - selection translation card adds a "保存句子" button (for multi-word / sentence selections) that saves `kind=sentence` with `segments`, `sourceUrl` and `collectWords=true`;
+  - popup adds a "保存整篇" button after full-page translation; it collects translated blocks from the content script and saves them as `kind=article`;
+  - new offline `passageQueue` in `chrome.storage.local` (idempotent `clientId`, content dedupe, batch ≤20 per sync, 401 keeps the queue, retried by the next sync/alarm);
+  - `syncNow` and periodic alarms now sync both `wordQueue` and `passageQueue` via `POST /api/v1/passages/sync`;
+  - popup/options show pending sentence/article counts; saving displays the server analysis summary (sentences / words / grammar points / collected words);
+  - unit tests for passage payload normalization, passage queue, analysis summaries and API response parsing.
+
+### Changed
+
+- Version bumped to `0.2.0` in `manifest.json` and `package.json` (no new permissions).
+
 ## [0.1.1] - 2026-12-22
 
 ### Added

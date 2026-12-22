@@ -2,13 +2,16 @@ import {
   DEFAULT_SERVER_URL,
   PROVIDER_SHORT_LABELS,
 } from '../shared/constants';
+import { describePassageSave } from '../shared/passages';
 import type {
   ApplyUpdateData,
   BilingualStyle,
   LastSync,
   Message,
+  PagePassagePayload,
   PageState,
   Result,
+  SavePassageResult,
   SaveWordResult,
   StatusData,
   SyncNowResult,
@@ -36,6 +39,7 @@ const els = {
   loginStatus: byId<HTMLParagraphElement>('login-status'),
   serverUrl: byId<HTMLSpanElement>('server-url'),
   pendingCount: byId<HTMLSpanElement>('pending-count'),
+  pendingPassages: byId<HTMLSpanElement>('pending-passages'),
   lastSync: byId<HTMLSpanElement>('last-sync'),
   syncNow: byId<HTMLButtonElement>('sync-now'),
   goLogin: byId<HTMLButtonElement>('go-login'),
@@ -54,6 +58,8 @@ const els = {
   pageTranslate: byId<HTMLButtonElement>('page-translate'),
   pageStop: byId<HTMLButtonElement>('page-stop'),
   pageRestore: byId<HTMLButtonElement>('page-restore'),
+  pageSaveArticle: byId<HTMLButtonElement>('page-save-article'),
+  articleMessage: byId<HTMLParagraphElement>('article-message'),
   pageMessage: byId<HTMLParagraphElement>('page-message'),
   updatePill: byId<HTMLSpanElement>('update-pill'),
   currentVersion: byId<HTMLSpanElement>('current-version'),
@@ -72,6 +78,7 @@ let quickTranslation: { text: string; translation: string } | null = null;
 let quickBusy = false;
 let syncing = false;
 let updateBusy = false;
+let articleSaved = false;
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -167,11 +174,21 @@ async function refreshStatus(): Promise<void> {
     return;
   }
   statusData = result.data;
-  const { loggedIn, username, serverUrl, pending, lastSync } = result.data;
+  const {
+    loggedIn,
+    username,
+    serverUrl,
+    pending,
+    pendingSentences,
+    pendingArticles,
+    lastSync,
+  } = result.data;
   els.loginStatus.textContent = loggedIn ? `已登录：${username || '未知用户'}` : '未登录';
   els.serverUrl.textContent = serverUrl;
   els.serverUrl.title = serverUrl;
   els.pendingCount.textContent = String(pending);
+  els.pendingPassages.textContent = `${pendingSentences}/${pendingArticles}`;
+  els.pendingPassages.title = `待同步句子 ${pendingSentences} 条、文章 ${pendingArticles} 篇`;
   els.lastSync.textContent = formatLastSync(lastSync);
   els.lastSync.title = lastSync ? new Date(lastSync.at).toLocaleString('zh-CN') : '';
   els.goLogin.textContent = loggedIn ? '账号设置' : '登录 / 注册';
@@ -204,13 +221,31 @@ async function handleSyncNow(): Promise<void> {
 
   const result = await safeSend<SyncNowResult>({ type: 'syncNow' });
   if (result.ok) {
-    const { synced, pending } = result.data;
+    const {
+      synced,
+      pending,
+      syncedWords = 0,
+      syncedPassages = 0,
+      pendingWords = pending,
+      pendingPassages = 0,
+    } = result.data;
+    const syncedParts: string[] = [];
+    if (syncedWords > 0) syncedParts.push(`${syncedWords} 个单词`);
+    if (syncedPassages > 0) syncedParts.push(`${syncedPassages} 个句子/文章`);
     if (synced > 0) {
-      setMessage(els.syncMessage, `已同步 ${synced} 条，剩余 ${pending} 条待同步`, 'ok');
+      setMessage(
+        els.syncMessage,
+        `已同步 ${syncedParts.join('、')}，剩余 ${pendingWords} 个单词、${pendingPassages} 个句子/文章`,
+        'ok',
+      );
     } else if (pending === 0) {
       setMessage(els.syncMessage, '队列为空，无需同步', 'ok');
     } else {
-      setMessage(els.syncMessage, `没有可同步的条目（剩余 ${pending} 条）`, 'muted');
+      setMessage(
+        els.syncMessage,
+        `没有可同步的条目（剩余 ${pendingWords} 个单词、${pendingPassages} 个句子/文章）`,
+        'muted',
+      );
     }
   } else if (result.error.code === 'NEED_LOGIN') {
     setMessage(els.syncMessage, '请先登录（点击“登录 / 注册”或右上角设置）', 'error');
@@ -317,11 +352,22 @@ function renderPageState(): void {
     els.pageTranslate.disabled = true;
     els.pageStop.disabled = true;
     els.pageRestore.disabled = true;
+    els.pageSaveArticle.disabled = true;
+    els.pageSaveArticle.textContent = '保存整篇';
+    articleSaved = false;
+    hideMessage(els.articleMessage);
     return;
   }
 
   const state = pageState;
   const styleLabel = state.style === 'inline' ? '行内追加' : '原文下方';
+  if (state.state === 'translating' || state.state === 'idle' || state.translatedCount === 0) {
+    articleSaved = false;
+    els.pageSaveArticle.textContent = '保存整篇';
+  }
+  if (state.state === 'translating' || state.state === 'idle') {
+    hideMessage(els.articleMessage);
+  }
   els.pageToggle.disabled = false;
   els.pageToggle.checked = isToggleOn(state);
   els.pageProgress.hidden = state.state !== 'translating';
@@ -362,6 +408,10 @@ function renderPageState(): void {
       els.pageRestore.disabled = state.translatedCount === 0;
       break;
   }
+
+  const canSaveArticle = state.translatedCount > 0 && state.state !== 'translating';
+  els.pageSaveArticle.disabled = !canSaveArticle || articleSaved;
+  if (articleSaved) els.pageSaveArticle.textContent = '已保存';
 }
 
 async function refreshPageState(): Promise<void> {
@@ -481,6 +531,47 @@ async function handlePageRestore(): Promise<void> {
   pageState = { state: 'idle', done: 0, total: 0, failed: 0, style, translatedCount: 0 };
   pageUnavailable = false;
   renderPageState();
+}
+
+async function handleSaveArticle(): Promise<void> {
+  if (activeTabId === null) return;
+  hideMessage(els.articleMessage);
+  els.pageSaveArticle.disabled = true;
+
+  const collected = await safeSend<PagePassagePayload>({
+    type: 'collectPassages',
+    tabId: activeTabId,
+  });
+  if (!collected.ok) {
+    setMessage(els.articleMessage, `收集译文失败：${collected.error.message}`, 'error');
+    els.pageSaveArticle.disabled = false;
+    return;
+  }
+  if (collected.data.segments.length === 0) {
+    setMessage(els.articleMessage, '当前页面还没有已翻译的段落，请先翻译整页。', 'muted');
+    els.pageSaveArticle.disabled = false;
+    return;
+  }
+
+  const saved = await safeSend<SavePassageResult>({
+    type: 'savePassage',
+    kind: 'article',
+    title: collected.data.title,
+    sourceUrl: collected.data.sourceUrl,
+    segments: collected.data.segments,
+    collectWords: true,
+  });
+  if (!saved.ok) {
+    setMessage(els.articleMessage, `保存整篇失败：${saved.error.message}`, 'error');
+    els.pageSaveArticle.disabled = false;
+    return;
+  }
+
+  articleSaved = true;
+  els.pageSaveArticle.textContent = saved.data.synced ? '已保存' : '已暂存';
+  els.pageSaveArticle.disabled = true;
+  setMessage(els.articleMessage, describePassageSave('整篇', saved.data), 'ok');
+  await refreshStatus();
 }
 
 // ---------------------------------------------------------------------------
@@ -643,6 +734,9 @@ function bindEvents(): void {
   });
   els.pageRestore.addEventListener('click', () => {
     void handlePageRestore();
+  });
+  els.pageSaveArticle.addEventListener('click', () => {
+    void handleSaveArticle();
   });
   els.checkUpdate.addEventListener('click', () => {
     void handleCheckUpdate();

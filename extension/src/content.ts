@@ -5,15 +5,19 @@ import {
   PAGE_TRANSLATE_CONCURRENCY,
   PROVIDER_SHORT_LABELS,
 } from './shared/constants';
+import { describePassageSave } from './shared/passages';
 import { translateChromeBuiltin } from './shared/providers/chromeBuiltin';
 import { getSettings, sanitizeSettings } from './shared/storage';
 import type {
   BilingualStyle,
   Message,
+  PagePassagePayload,
   PageProgress,
   PageState,
   PageTranslateState,
+  PassageSegment,
   Result,
+  SavePassageResult,
   SaveWordResult,
   Settings,
   TranslatePagePayload,
@@ -52,6 +56,7 @@ interface SnowUi {
   cardStatus: HTMLDivElement;
   copyButton: HTMLButtonElement;
   speakButton: HTMLButtonElement;
+  saveSentenceButton: HTMLButtonElement;
   saveButton: HTMLButtonElement;
   closeButton: HTMLButtonElement;
   toast: HTMLDivElement;
@@ -62,6 +67,7 @@ interface CardState {
   text: string;
   translation: string;
   saved: boolean;
+  sentenceSaved: boolean;
   rect: DOMRect | null;
   sourceUrl: string;
   context: string;
@@ -212,9 +218,13 @@ function ensureUi(): SnowUi {
   copyButton.type = 'button';
   const speakButton = el('button', 'snow-btn snow-btn-ghost', '朗读');
   speakButton.type = 'button';
+  const saveSentenceButton = el('button', 'snow-btn snow-btn-ghost', '保存句子');
+  saveSentenceButton.type = 'button';
+  saveSentenceButton.hidden = true;
+  saveSentenceButton.title = '把整句保存到雪英语，服务端会分析语法并提取单词';
   const saveButton = el('button', 'snow-btn snow-btn-primary', '加入单词本');
   saveButton.type = 'button';
-  actions.append(copyButton, speakButton, saveButton);
+  actions.append(copyButton, speakButton, saveSentenceButton, saveButton);
 
   card.append(head, source, translation, status, actions);
 
@@ -235,6 +245,7 @@ function ensureUi(): SnowUi {
     cardStatus: status,
     copyButton,
     speakButton,
+    saveSentenceButton,
     saveButton,
     closeButton,
     toast,
@@ -270,6 +281,9 @@ function attachUiListeners(): void {
   });
   current.saveButton.addEventListener('click', () => {
     void saveCurrentCard();
+  });
+  current.saveSentenceButton.addEventListener('click', () => {
+    void saveCurrentSentence();
   });
   current.speakButton.addEventListener('click', () => speakCurrentCard());
 
@@ -553,6 +567,7 @@ async function openTranslationCard(rawText: string, options: OpenCardOptions): P
     text,
     translation: '',
     saved: false,
+    sentenceSaved: false,
     rect,
     sourceUrl,
     context,
@@ -572,6 +587,9 @@ async function openTranslationCard(rawText: string, options: OpenCardOptions): P
   current.cardStatus.classList.remove('snow-status-error');
   current.saveButton.disabled = false;
   current.saveButton.textContent = '加入单词本';
+  current.saveSentenceButton.hidden = true;
+  current.saveSentenceButton.disabled = true;
+  current.saveSentenceButton.textContent = '保存句子';
   current.copyButton.disabled = true;
   positionCard(current, rect);
 
@@ -601,6 +619,9 @@ async function openTranslationCard(rawText: string, options: OpenCardOptions): P
   current.cardTranslation.classList.remove('snow-error');
   current.cardMeta.textContent = providerLabel(result.data);
   current.copyButton.disabled = false;
+  // 单个单词只提供“加入单词本”；多词/句子额外提供“保存句子”（服务端分析语法并提取单词）。
+  current.saveSentenceButton.hidden = isSingleWord(text);
+  current.saveSentenceButton.disabled = isSingleWord(text);
   positionCard(current, rect);
 
   // 自动保存单个单词（仅划词按钮触发的翻译；右键菜单“翻译选中文本”不自动保存）。
@@ -666,6 +687,50 @@ async function saveCurrentCard(): Promise<void> {
     saved.synced ? '已加入单词本并同步' : saved.loginRequired ? '已暂存，登录后自动同步' : '已加入单词本，等待同步',
   );
   showToast(saved.synced ? '已加入单词本并同步' : '已暂存到本地队列');
+}
+
+async function saveCurrentSentence(): Promise<void> {
+  const current = ensureUi();
+  const card = currentCard;
+  if (!card || card.status !== 'done' || !card.translation) return;
+  if (isSingleWord(card.text)) {
+    showToast('单个单词请使用“加入单词本”');
+    return;
+  }
+  if (card.sentenceSaved) {
+    showToast('该句子已保存');
+    return;
+  }
+
+  current.saveSentenceButton.disabled = true;
+  const result = await sendToBackground<SavePassageResult>({
+    type: 'savePassage',
+    kind: 'sentence',
+    title: '',
+    sourceUrl: card.sourceUrl,
+    segments: [{ text: card.text, translation: card.translation }],
+    collectWords: true,
+  });
+  if (currentCard !== card) return;
+  if (!result.ok) {
+    current.saveSentenceButton.disabled = false;
+    showCardStatus(current, `保存句子失败：${result.error.message}`, true);
+    return;
+  }
+
+  card.sentenceSaved = true;
+  current.saveSentenceButton.disabled = true;
+  current.saveSentenceButton.textContent = result.data.synced ? '已保存' : '已暂存';
+  showCardStatus(current, describePassageSave('句子', result.data));
+  showToast(
+    result.data.analysis
+      ? '句子已保存并完成分析'
+      : result.data.synced
+        ? '句子已保存'
+        : result.data.loginRequired
+          ? '句子已暂存，登录后自动同步'
+          : '句子已暂存到本地队列',
+  );
 }
 
 async function copyCurrentTranslation(): Promise<void> {
@@ -847,6 +912,7 @@ function insertTranslation(
   element.setAttribute('data-snow-translated', '1');
   element.setAttribute('data-snow-orig', originalText);
   element.setAttribute('data-snow-style', style);
+  element.setAttribute('data-snow-trans-text', translation);
 
   if (style === 'inline') {
     const span = document.createElement('span');
@@ -1068,6 +1134,7 @@ function restorePageTranslations(options: { silent?: boolean } = {}): void {
     node.removeAttribute('data-snow-translated');
     node.removeAttribute('data-snow-orig');
     node.removeAttribute('data-snow-style');
+    node.removeAttribute('data-snow-trans-text');
   });
   lastPageState = {
     state: 'idle',
@@ -1078,6 +1145,23 @@ function restorePageTranslations(options: { silent?: boolean } = {}): void {
     translatedCount: 0,
   };
   if (!options.silent) broadcastProgress('idle');
+}
+
+/** 收集当前页面已翻译的块（供 popup “保存整篇”使用）。 */
+function collectTranslatedPassage(): PagePassagePayload {
+  const segments: PassageSegment[] = [];
+  const elements = document.querySelectorAll('[data-snow-translated="1"]');
+  for (const element of Array.from(elements)) {
+    const text = (element.getAttribute('data-snow-orig') ?? '').trim();
+    const translation = (element.getAttribute('data-snow-trans-text') ?? '').trim();
+    if (!text || !translation) continue;
+    segments.push({ text, translation });
+  }
+  return {
+    title: typeof document.title === 'string' ? document.title : '',
+    sourceUrl: location.href,
+    segments,
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -1116,6 +1200,10 @@ function handleRuntimeMessage(
     case 'restorePage':
       restorePageTranslations();
       sendResponse(okResult({ restored: true }));
+      return false;
+
+    case 'collectPassages':
+      sendResponse(okResult(collectTranslatedPassage()));
       return false;
 
     case 'translateWithChrome': {

@@ -169,6 +169,45 @@ var schemaStatements = []string{
 		value TEXT NOT NULL,
 		updated_at TEXT NOT NULL
 	)`,
+	`CREATE TABLE IF NOT EXISTS passages (
+		id INTEGER PRIMARY KEY AUTOINCREMENT,
+		user_id INTEGER NOT NULL REFERENCES users(id),
+		client_id TEXT NOT NULL,
+		kind TEXT NOT NULL,
+		title TEXT NOT NULL DEFAULT '',
+		source_url TEXT NOT NULL DEFAULT '',
+		translation TEXT NOT NULL DEFAULT '',
+		sentence_count INTEGER NOT NULL DEFAULT 0,
+		word_count INTEGER NOT NULL DEFAULT 0,
+		grammar_count INTEGER NOT NULL DEFAULT 0,
+		created_at TEXT NOT NULL,
+		updated_at TEXT NOT NULL,
+		UNIQUE(user_id, client_id)
+	)`,
+	`CREATE INDEX IF NOT EXISTS idx_passages_user_updated ON passages(user_id, updated_at, id)`,
+	`CREATE TABLE IF NOT EXISTS sentences (
+		id INTEGER PRIMARY KEY AUTOINCREMENT,
+		passage_id INTEGER NOT NULL REFERENCES passages(id) ON DELETE CASCADE,
+		user_id INTEGER NOT NULL REFERENCES users(id),
+		position INTEGER NOT NULL,
+		text TEXT NOT NULL,
+		translation TEXT NOT NULL DEFAULT '',
+		grammar_json TEXT NOT NULL DEFAULT '[]',
+		words_json TEXT NOT NULL DEFAULT '[]',
+		matched_word_ids_json TEXT NOT NULL DEFAULT '[]',
+		created_at TEXT NOT NULL
+	)`,
+	`CREATE INDEX IF NOT EXISTS idx_sentences_passage ON sentences(passage_id)`,
+	`CREATE INDEX IF NOT EXISTS idx_sentences_user ON sentences(user_id)`,
+	`CREATE TABLE IF NOT EXISTS sentence_words (
+		id INTEGER PRIMARY KEY AUTOINCREMENT,
+		sentence_id INTEGER NOT NULL REFERENCES sentences(id) ON DELETE CASCADE,
+		user_id INTEGER NOT NULL REFERENCES users(id),
+		word TEXT NOT NULL,
+		created_at TEXT NOT NULL
+	)`,
+	`CREATE INDEX IF NOT EXISTS idx_sentence_words_user_word ON sentence_words(user_id, word)`,
+	`CREATE INDEX IF NOT EXISTS idx_sentence_words_sentence ON sentence_words(sentence_id)`,
 	`CREATE TABLE IF NOT EXISTS schema_migrations (
 		version INTEGER PRIMARY KEY,
 		applied_at TEXT NOT NULL
@@ -182,8 +221,10 @@ func (s *Store) migrate(ctx context.Context) error {
 		}
 	}
 	now := time.Now().UTC().Format(time.RFC3339)
-	if _, err := s.db.ExecContext(ctx, `INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES(1, ?)`, now); err != nil {
-		return fmt.Errorf("record migration: %w", err)
+	for _, version := range []int{1, 2} {
+		if _, err := s.db.ExecContext(ctx, `INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES(?, ?)`, version, now); err != nil {
+			return fmt.Errorf("record migration %d: %w", version, err)
+		}
 	}
 	return nil
 }

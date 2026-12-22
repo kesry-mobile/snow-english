@@ -1,21 +1,25 @@
 package com.kesry.snowenglish.data.local
 
 import com.kesry.snowenglish.data.remote.DefinitionDto
+import com.kesry.snowenglish.data.remote.ExampleGrammarDto
 import com.kesry.snowenglish.data.remote.GrammarDetailDto
 import com.kesry.snowenglish.data.remote.GrammarExampleDto
 import com.kesry.snowenglish.data.remote.GrammarSectionDto
 import com.kesry.snowenglish.data.remote.GrammarSummaryDto
 import com.kesry.snowenglish.data.remote.PackDto
 import com.kesry.snowenglish.data.remote.PhraseDto
+import com.kesry.snowenglish.data.remote.SentenceExampleDto
 import com.kesry.snowenglish.data.remote.WordDto
 import com.kesry.snowenglish.data.remote.WordbookDto
 import com.kesry.snowenglish.domain.model.DailyStats
 import com.kesry.snowenglish.domain.model.Definition
+import com.kesry.snowenglish.domain.model.ExampleGrammar
 import com.kesry.snowenglish.domain.model.GrammarExample
 import com.kesry.snowenglish.domain.model.GrammarPoint
 import com.kesry.snowenglish.domain.model.GrammarSection
 import com.kesry.snowenglish.domain.model.PackInfo
 import com.kesry.snowenglish.domain.model.Phrase
+import com.kesry.snowenglish.domain.model.SentenceExample
 import com.kesry.snowenglish.domain.model.StudyProgress
 import com.kesry.snowenglish.domain.model.Word
 import com.kesry.snowenglish.domain.model.WordbookItem
@@ -229,4 +233,30 @@ fun DailyStats.toEntity(): DailyStatsEntity = DailyStatsEntity(
     wrong = wrong,
     durationSec = durationSec,
     goalMet = goalMet,
+)
+
+// ── 更多例句 ────────────────────────────────────────────────────────────
+
+fun SentenceExampleDto.toEntity(word: String, now: Long): SentenceExampleEntity = SentenceExampleEntity(
+    word = word,
+    sentenceId = sentenceId,
+    passageId = passageId,
+    text = text,
+    translation = translation,
+    grammarJson = AppJson.instance.encodeToString(grammar),
+    sourceUrl = sourceUrl,
+    createdAt = DateUtils.parseRfc3339(createdAt),
+    updatedAt = now,
+)
+
+fun SentenceExampleEntity.toDomain(): SentenceExample = SentenceExample(
+    sentenceId = sentenceId,
+    passageId = passageId,
+    text = text,
+    translation = translation,
+    grammar = runCatching {
+        AppJson.instance.decodeFromString<List<ExampleGrammarDto>>(grammarJson)
+    }.getOrDefault(emptyList()).map { ExampleGrammar(it.code, it.label, it.explanation, it.evidence) },
+    sourceUrl = sourceUrl,
+    createdAt = createdAt,
 )

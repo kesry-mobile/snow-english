@@ -3,6 +3,18 @@
 All notable changes to the Snow English Android app are documented here.
 Format based on [Keep a Changelog](https://keepachangelog.com/); versioning follows [SemVer](https://semver.org/).
 
+## [0.2.0] - 2026-12-22
+
+### Added
+
+- Study card back now shows "More examples" (up to 3): sentences saved from the browser extension that contain the word, fetched from `GET /api/v1/examples?word=<headword>&limit=3`, with the English sentence, Chinese translation and grammar tags.
+- New Room table `sentence_examples` (primary key `word` + `sentenceId`) caches examples per word: cached examples are shown immediately, refreshed from the network when online, and used as fallback when offline or when the request fails. Database version 2 with a non-destructive 1 → 2 migration.
+- Unit tests for the examples DTO parsing, cache mapping and merge/fallback logic.
+
+### Changed
+
+- Version bumped to 0.2.0 (versionCode 200).
+
 ## [0.1.2] - 2026-12-22
 
 ### Added

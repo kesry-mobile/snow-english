@@ -6,11 +6,21 @@ import {
   MAX_SYNC_INTERVAL_MIN,
   MENU_IDS,
   MIN_SYNC_INTERVAL_MIN,
+  PASSAGE_SYNC_BATCH_SIZE,
   SYNC_ALARM_NAME,
   SYNC_BATCH_SIZE,
   isValidServerUrl,
   normalizeServerUrl,
 } from './shared/constants';
+import {
+  createPassageQueueItem,
+  enqueuePassage,
+  normalizePassageInput,
+  passageQueueStats,
+  passageSummaryFromSyncItem,
+  removePassageByClientIds,
+  takePassageBatch,
+} from './shared/passages';
 import { bingProvider } from './shared/providers/bing';
 import { mymemoryProvider } from './shared/providers/mymemory';
 import { youdaoProvider } from './shared/providers/youdao';
@@ -32,12 +42,17 @@ import type {
   ApplyUpdateData,
   LoginResult,
   Message,
+  PagePassagePayload,
   PageProgress,
   PageState,
+  PassageQueueItem,
+  PassageSummary,
   PendingUpdate,
   ProviderId,
   ProviderSetting,
   Result,
+  SavePassageInput,
+  SavePassageResult,
   SaveWordInput,
   SaveWordResult,
   Settings,
@@ -258,10 +273,9 @@ async function handleSaveWord(input: SaveWordInput, fallbackSourceUrl?: string):
   let loginRequired = false;
   if (auth?.token) {
     const sync = await syncNowInternal();
-    if (sync.ok) {
-      const remaining = await store.getQueue();
-      synced = !remaining.some((entry) => entry.clientId === item.clientId);
-    } else if (sync.error.code === 'NEED_LOGIN') {
+    const remaining = await store.getQueue();
+    synced = !remaining.some((entry) => entry.clientId === item.clientId);
+    if (!synced && !sync.ok && sync.error.code === 'NEED_LOGIN') {
       loginRequired = true;
     }
   } else {
@@ -279,22 +293,18 @@ async function handleSaveWord(input: SaveWordInput, fallbackSourceUrl?: string):
   });
 }
 
-/**
- * 立即同步队列：
- * 1. 无 token → NEED_LOGIN（保留队列）；
- * 2. 每次取队首 ≤100 条 POST {serverUrl}/api/v1/wordbook/sync；
- * 3. 200 按返回 items 的 clientId 出队，循环直到队列清空或服务端未全部确认；
- * 4. 401 → NEED_LOGIN 并保留队列；其他错误保留队列并记录 lastSync。
- */
-async function syncNowInternal(): Promise<Result<SyncNowResult>> {
-  const startedAt = nowIso();
-  const auth = await store.getAuth();
-  if (!auth?.token) {
-    await store.setLastSync({ at: startedAt, ok: false, error: 'NEED_LOGIN' });
-    return fail('NEED_LOGIN', '尚未登录，单词已保存在本地队列');
-  }
+function isAuthError(error: unknown): boolean {
+  return (
+    error instanceof ApiError &&
+    (error.status === 401 || error.code === 'UNAUTHORIZED' || error.code === 'INVALID_CREDENTIALS')
+  );
+}
 
-  const settings = await store.getSettings();
+/** 同步单词队列：每次取队首 ≤100 条 POST /wordbook/sync，200 按 items 出队。 */
+async function syncWordQueue(
+  serverUrl: string,
+  token: string,
+): Promise<{ synced: number; error: unknown }> {
   let synced = 0;
   try {
     // 上限保护：队列最多 2000 条，100 条/批 → 最多 20 轮；这里留足余量。
@@ -302,7 +312,7 @@ async function syncNowInternal(): Promise<Result<SyncNowResult>> {
       const queue = await store.getQueue();
       if (queue.length === 0) break;
       const batch = takeBatch(queue, SYNC_BATCH_SIZE);
-      const response = await api.syncWordbook(settings.serverUrl, auth.token, batch);
+      const response = await api.syncWordbook(serverUrl, token, batch);
       const batchIds = new Set(batch.map((item) => item.clientId));
       const doneIds = new Set<string>();
       for (const item of response.items) {
@@ -318,21 +328,166 @@ async function syncNowInternal(): Promise<Result<SyncNowResult>> {
       synced += doneIds.size;
       if (doneIds.size < batch.length) break; // 部分条目未被确认：保留它们，等待下次同步
     }
-    const pending = (await store.getQueue()).length;
-    await store.setLastSync({ at: nowIso(), ok: true, synced });
-    return ok({ synced, pending });
+    return { synced, error: null };
   } catch (error) {
-    if (error instanceof ApiError) {
-      if (error.status === 401 || error.code === 'UNAUTHORIZED' || error.code === 'INVALID_CREDENTIALS') {
-        await store.setLastSync({ at: startedAt, ok: false, error: 'NEED_LOGIN' });
-        return fail('NEED_LOGIN', '登录已失效，请重新登录');
+    return { synced, error };
+  }
+}
+
+/** 同步句子/整篇文章队列：每次取队首 ≤20 条 POST /passages/sync，并收集分析摘要。 */
+async function syncPassageQueue(
+  serverUrl: string,
+  token: string,
+): Promise<{ synced: number; summaries: PassageSummary[]; error: unknown }> {
+  let synced = 0;
+  const summaries: PassageSummary[] = [];
+  try {
+    for (let round = 0; round < 50; round += 1) {
+      const queue = await store.getPassageQueue();
+      if (queue.length === 0) break;
+      const batch = takePassageBatch(queue, PASSAGE_SYNC_BATCH_SIZE);
+      const response = await api.syncPassages(serverUrl, token, batch);
+      const batchById = new Map<string, PassageQueueItem>(
+        batch.map((item) => [item.clientId, item]),
+      );
+      const doneIds = new Set<string>();
+      for (const item of response.items) {
+        const queued = batchById.get(item.clientId);
+        if (!queued) continue;
+        doneIds.add(item.clientId);
+        summaries.push(passageSummaryFromSyncItem(item, queued.kind));
       }
+      if (doneIds.size === 0) {
+        throw new ApiError('BAD_RESPONSE', '服务端没有确认任何句子/文章，已保留本地队列', 200);
+      }
+      await store.updatePassageQueue((current) => ({
+        queue: removePassageByClientIds(current, doneIds),
+        meta: null,
+      }));
+      synced += doneIds.size;
+      if (doneIds.size < batch.length) break; // 部分条目未被确认：保留它们，等待下次同步
+    }
+    return { synced, summaries, error: null };
+  } catch (error) {
+    return { synced, summaries, error };
+  }
+}
+
+/**
+ * 立即同步两个队列（wordQueue 与 passageQueue）：
+ * 1. 无 token → NEED_LOGIN（保留队列）；
+ * 2. 单词：每次 ≤100 条 POST /wordbook/sync；句子/文章：每次 ≤20 条 POST /passages/sync；
+ * 3. 200 按返回 items 的 clientId 出队，循环直到队列清空或服务端未全部确认；
+ * 4. 401 → NEED_LOGIN 并保留队列；其他错误保留队列并记录 lastSync。
+ * 单词同步失败（非 401）时仍会尝试句子/文章队列，避免一个队列阻塞另一个。
+ */
+async function syncNowInternal(): Promise<Result<SyncNowResult>> {
+  const startedAt = nowIso();
+  const auth = await store.getAuth();
+  if (!auth?.token) {
+    await store.setLastSync({ at: startedAt, ok: false, error: 'NEED_LOGIN' });
+    return fail('NEED_LOGIN', '尚未登录，内容已保存在本地队列');
+  }
+
+  const settings = await store.getSettings();
+  const wordResult = await syncWordQueue(settings.serverUrl, auth.token);
+  // 401 时句子/文章同步也必然失败，不再重复请求。
+  const passageResult = isAuthError(wordResult.error)
+    ? { synced: 0, summaries: [] as PassageSummary[], error: null }
+    : await syncPassageQueue(settings.serverUrl, auth.token);
+
+  const error = wordResult.error ?? passageResult.error;
+  if (error) {
+    if (isAuthError(error)) {
+      await store.setLastSync({ at: startedAt, ok: false, error: 'NEED_LOGIN' });
+      return fail('NEED_LOGIN', '登录已失效，请重新登录');
+    }
+    if (error instanceof ApiError) {
       await store.setLastSync({ at: startedAt, ok: false, error: error.code });
       return fail(error.code, error.message);
     }
     await store.setLastSync({ at: startedAt, ok: false, error: 'NETWORK_ERROR' });
     return fail('NETWORK_ERROR', `同步失败：${errorMessage(error)}`);
   }
+
+  const pendingWords = (await store.getQueue()).length;
+  const pendingPassages = (await store.getPassageQueue()).length;
+  await store.setLastSync({
+    at: nowIso(),
+    ok: true,
+    synced: wordResult.synced + passageResult.synced,
+    syncedWords: wordResult.synced,
+    syncedPassages: passageResult.synced,
+  });
+  return ok({
+    synced: wordResult.synced + passageResult.synced,
+    pending: pendingWords + pendingPassages,
+    syncedWords: wordResult.synced,
+    syncedPassages: passageResult.synced,
+    pendingWords,
+    pendingPassages,
+    passageSummaries: passageResult.summaries,
+  });
+}
+
+/**
+ * 保存整句/整篇文章：
+ * 1. 规范化 payload 并写入 passageQueue（幂等 clientId + 内容去重）；
+ * 2. 已登录则立即同步；200 时从同步结果中取回分析摘要（句子数/单词数/语法点数）；
+ * 3. 离线/未登录/失败时保留队列，返回 loginRequired / synced=false。
+ */
+async function handleSavePassage(
+  input: SavePassageInput,
+  fallbackSourceUrl?: string,
+): Promise<Result<SavePassageResult>> {
+  const normalized = normalizePassageInput(input, fallbackSourceUrl);
+  if (!normalized.ok) return fail(normalized.error.code, normalized.error.message);
+
+  const item = createPassageQueueItem(normalized.value);
+  const meta = await store.updatePassageQueue((queue) => {
+    const result = enqueuePassage(queue, item);
+    return {
+      queue: result.queue,
+      meta: { added: result.added, duplicate: result.duplicate, dropped: result.dropped },
+    };
+  });
+
+  const auth = await store.getAuth();
+  let synced = false;
+  let loginRequired = false;
+  let analysis: PassageSummary | null = null;
+  if (auth?.token) {
+    const sync = await syncNowInternal();
+    if (sync.ok) {
+      analysis =
+        (sync.data.passageSummaries ?? []).find((summary) => summary.clientId === item.clientId) ??
+        null;
+    } else if (sync.error.code === 'NEED_LOGIN') {
+      loginRequired = true;
+    }
+    const remaining = await store.getPassageQueue();
+    synced = !remaining.some((entry) => entry.clientId === item.clientId);
+  } else {
+    loginRequired = true;
+  }
+
+  const pending = (await store.getPassageQueue()).length;
+  return ok({
+    added: meta.added,
+    duplicate: meta.duplicate,
+    pending,
+    synced,
+    loginRequired,
+    dropped: meta.dropped,
+    analysis,
+  });
+}
+
+/** 让 content script 收集当前页面已翻译的块（供 popup“保存整篇”使用）。 */
+async function handleCollectPassages(tabIdInput?: number): Promise<Result<PagePassagePayload>> {
+  const tabId = await resolveTabId(tabIdInput);
+  if (tabId === null) return fail('NO_TAB', '找不到当前标签页');
+  return sendToContent<PagePassagePayload>(tabId, { type: 'collectPassages' });
 }
 
 // ---------------------------------------------------------------------------
@@ -439,17 +594,22 @@ async function handleTestServer(serverUrlInput?: string): Promise<Result<TestSer
 }
 
 async function handleGetStatus(): Promise<Result<StatusData>> {
-  const [auth, settings, queue, lastSync] = await Promise.all([
+  const [auth, settings, queue, passageQueue, lastSync] = await Promise.all([
     store.getAuth(),
     store.getSettings(),
     store.getQueue(),
+    store.getPassageQueue(),
     store.getLastSync(),
   ]);
+  const passageStats = passageQueueStats(passageQueue);
   return ok({
     loggedIn: Boolean(auth?.token),
     username: auth?.username ?? null,
     serverUrl: settings.serverUrl,
     pending: queue.length,
+    pendingPassages: passageStats.total,
+    pendingSentences: passageStats.sentences,
+    pendingArticles: passageStats.articles,
     lastSync,
     settings,
   });
@@ -647,6 +807,10 @@ async function handleBackgroundMessage(
       return handleCheckUpdate();
     case 'applyUpdate':
       return handleApplyUpdate();
+    case 'savePassage':
+      return handleSavePassage(message, sender.tab?.url);
+    case 'collectPassages':
+      return handleCollectPassages(message.tabId);
     default:
       return fail('UNKNOWN_MESSAGE', `未知消息类型：${String((message as { type?: unknown }).type ?? '')}`);
   }
