@@ -134,8 +134,11 @@ func (s *Server) routes() http.Handler {
 	root.HandleFunc("GET /admin", func(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/admin/", http.StatusFound)
 	})
-	root.HandleFunc("GET /admin/", s.handleAdminIndex)
-	root.Handle("/admin/assets/", s.adminAssetsHandler())
+	// Both patterns carry a method and a more specific path so they do not
+	// conflict with each other (a method-less "/admin/assets/" subtree would
+	// conflict with "GET /admin/").
+	root.HandleFunc("GET /admin/{$}", s.handleAdminIndex)
+	root.Handle("GET /admin/assets/{path...}", s.adminAssetsHandler())
 	root.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, codeNotFound, "接口不存在")
 	})

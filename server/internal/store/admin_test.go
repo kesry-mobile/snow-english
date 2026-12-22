@@ -590,29 +590,36 @@ func TestAdminGrammarCRUDAndSoftDelete(t *testing.T) {
 	if err := st.DeleteAdminGrammar(ctx, 999999, t3); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("DeleteAdminGrammar(unknown) error = %v, want ErrNotFound", err)
 	}
-	// Creating the same key again restores the row.
-	restored, err := st.CreateAdminGrammar(ctx, point, "v11", t3)
+	// Creating the same key again restores the row. The update above renamed
+	// the row to "测试语法2", so the restore has to use that title.
+	restorePoint := pointV2
+	restorePoint.Summary = "恢复摘要"
+	restored, err := st.CreateAdminGrammar(ctx, restorePoint, "v11", t3)
 	if err != nil {
 		t.Fatalf("CreateAdminGrammar restore: %v", err)
 	}
-	if restored.ID != created.ID || restored.Deleted || restored.Title != "测试语法" || restored.Version != "v11" {
+	if restored.ID != created.ID || restored.Deleted || restored.Title != "测试语法2" || restored.Summary != "恢复摘要" ||
+		restored.Version != "v11" || restored.Source != model.SourceAdmin || restored.SortOrder != created.SortOrder {
 		t.Fatalf("unexpected restored grammar: %+v", restored)
 	}
 
-	// Seed upserts never overwrite admin rows and never restore deleted seed rows.
+	// Seed upserts never overwrite admin rows. The restored row is admin-managed
+	// and keyed by (primary, 测试语法2).
 	seedOverwrite := seedGrammar
+	seedOverwrite.Title = "测试语法2"
 	seedOverwrite.Summary = "种子覆盖"
 	seedOverwrite.UpdatedAt = t3
 	if err := st.UpsertGrammarPoint(ctx, seedOverwrite); err != nil {
 		t.Fatalf("UpsertGrammarPoint(admin row): %v", err)
 	}
-	seedNow, err := st.GetAdminGrammar(ctx, list[0].ID)
+	seedNow, err := st.GetAdminGrammar(ctx, created.ID)
 	if err != nil {
-		t.Fatalf("GetAdminGrammar(seed): %v", err)
+		t.Fatalf("GetAdminGrammar(admin row): %v", err)
 	}
-	if seedNow.Summary != "种子摘要" || seedNow.Source != model.SourceSeed {
+	if seedNow.Summary != "恢复摘要" || seedNow.Source != model.SourceAdmin || seedNow.Deleted {
 		t.Fatalf("seed overwrote an admin row: %+v", seedNow)
 	}
+	// Seed upserts never restore deleted seed rows.
 	if err := st.DeleteAdminGrammar(ctx, list[0].ID, t3); err != nil {
 		t.Fatalf("DeleteAdminGrammar(seed): %v", err)
 	}

@@ -51,14 +51,14 @@ func TestPriorityEndpoint(t *testing.T) {
 	// "They abandoned the plan yesterday." appears three times across three
 	// passages; "The plan is good." once.
 	resp, s1 := env.syncPassages(alice.Token, map[string]any{
-		"clientId": "p1", "kind": "sentence", "text": "They abandoned the plan yesterday.", "translation": "他们昨天放弃了这个计划。",
+		"collectWords": false, "clientId": "p1", "kind": "sentence", "text": "They abandoned the plan yesterday.", "translation": "他们昨天放弃了这个计划。",
 	})
 	assertStatus(t, resp, http.StatusOK)
 	if len(s1.Items) != 1 || s1.Items[0].ID <= 0 {
 		t.Fatalf("sentence sync = %+v", s1)
 	}
 	resp, synced := env.syncPassages(alice.Token, map[string]any{
-		"clientId": "p2", "kind": "article", "title": "Plan article",
+		"collectWords": false, "clientId": "p2", "kind": "article", "title": "Plan article",
 		"segments": []any{
 			sentenceInput("They abandoned the plan yesterday.", "他们昨天放弃了这个计划。"),
 			sentenceInput("The plan is good.", "这个计划很好。"),
@@ -69,7 +69,7 @@ func TestPriorityEndpoint(t *testing.T) {
 		t.Fatalf("article sync = %+v", synced)
 	}
 	resp, s3 := env.syncPassages(alice.Token, map[string]any{
-		"clientId": "p3", "kind": "sentence", "text": "They abandoned the plan yesterday.", "translation": "他们昨天放弃了这个计划。",
+		"collectWords": false, "clientId": "p3", "kind": "sentence", "text": "They abandoned the plan yesterday.", "translation": "他们昨天放弃了这个计划。",
 	})
 	assertStatus(t, resp, http.StatusOK)
 	if len(s3.Items) != 1 || s3.Items[0].ID <= 0 {
@@ -168,7 +168,7 @@ func TestPriorityEndpoint(t *testing.T) {
 	}
 	// bob's own sentence counts only his data.
 	_, _ = env.syncPassages(bob.Token, map[string]any{
-		"clientId": "b1", "kind": "sentence", "text": "They abandoned the plan yesterday.", "translation": "他们昨天放弃了这个计划。",
+		"collectWords": false, "clientId": "b1", "kind": "sentence", "text": "They abandoned the plan yesterday.", "translation": "他们昨天放弃了这个计划。",
 	})
 	resp = env.do(http.MethodGet, "/api/v1/priority", bob.Token, nil)
 	assertStatus(t, resp, http.StatusOK)
@@ -203,7 +203,7 @@ func TestPriorityFilters(t *testing.T) {
 	// Sentences: abandon x2, plan x2, and one occurrence each of hope, absorb,
 	// water, accomplish, task, adapt, admire, courage, advertise, new, product.
 	_, p1 := env.syncPassages(alice.Token, map[string]any{
-		"clientId": "p1", "kind": "article", "title": "Mixed article",
+		"collectWords": false, "clientId": "p1", "kind": "article", "title": "Mixed article",
 		"segments": []any{
 			sentenceInput("We abandon the plan.", "我们放弃这个计划。"),
 			sentenceInput("We abandon hope.", "我们放弃希望。"),
@@ -220,7 +220,7 @@ func TestPriorityFilters(t *testing.T) {
 		"They advertise a new product.",
 	} {
 		resp, synced := env.syncPassages(alice.Token, map[string]any{
-			"clientId": "p" + strconv.Itoa(i+2), "kind": "sentence", "text": text,
+			"collectWords": false, "clientId": "p" + strconv.Itoa(i+2), "kind": "sentence", "text": text,
 		})
 		assertStatus(t, resp, http.StatusOK)
 		if len(synced.Items) != 1 || synced.Items[0].ID <= 0 {
@@ -386,7 +386,7 @@ func TestWordbookFrequencyAndSnooze(t *testing.T) {
 	assertStatus(t, resp, http.StatusOK)
 	// Two sentences contain "abandon"; none contain "ability".
 	resp, synced := env.syncPassages(alice.Token, map[string]any{
-		"clientId": "p1", "kind": "article", "title": "Abandon article",
+		"collectWords": false, "clientId": "p1", "kind": "article", "title": "Abandon article",
 		"segments": []any{
 			sentenceInput("We abandon the plan.", "我们放弃这个计划。"),
 			sentenceInput("Never abandon hope.", "永远不要放弃希望。"),
@@ -483,7 +483,7 @@ func TestExamplesOccurrencesOrder(t *testing.T) {
 
 	// "They abandoned the plan." appears twice inside one article.
 	resp, synced := env.syncPassages(alice.Token, map[string]any{
-		"clientId": "p1", "kind": "article", "title": "Plan article",
+		"collectWords": false, "clientId": "p1", "kind": "article", "title": "Plan article",
 		"segments": []any{
 			sentenceInput("They abandoned the plan.", "他们放弃了这个计划。"),
 			sentenceInput("The plan is good.", "这个计划很好。"),
@@ -495,7 +495,7 @@ func TestExamplesOccurrencesOrder(t *testing.T) {
 		t.Fatalf("article sync = %+v", synced)
 	}
 	resp, synced = env.syncPassages(alice.Token, map[string]any{
-		"clientId": "p2", "kind": "sentence", "text": "We plan ahead.", "translation": "我们提前计划。",
+		"collectWords": false, "clientId": "p2", "kind": "sentence", "text": "We plan ahead.", "translation": "我们提前计划。",
 	})
 	assertStatus(t, resp, http.StatusOK)
 	if len(synced.Items) != 1 || synced.Items[0].ID <= 0 {

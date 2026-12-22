@@ -13,13 +13,10 @@ import (
 //go:embed admin_assets
 var adminAssetsFS embed.FS
 
-// handleAdminIndex serves the embedded admin single-page application at
-// /admin/. Other paths below /admin/ return a JSON 404.
+// handleAdminIndex serves the embedded admin single-page application for the
+// exact path /admin/ (registered as "GET /admin/{$}"). Other paths below
+// /admin/ fall through to the root JSON 404 handler.
 func (s *Server) handleAdminIndex(w http.ResponseWriter, r *http.Request) {
-	if r.URL.Path != "/admin/" {
-		writeError(w, http.StatusNotFound, codeNotFound, "接口不存在")
-		return
-	}
 	data, err := adminAssetsFS.ReadFile("admin_assets/index.html")
 	if err != nil {
 		s.internalError(w, r, err)
@@ -31,7 +28,8 @@ func (s *Server) handleAdminIndex(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write(data)
 }
 
-// adminAssetsHandler serves /admin/assets/* from the embedded assets.
+// adminAssetsHandler serves /admin/assets/* from the embedded assets. It is
+// registered as "GET /admin/assets/{path...}".
 func (s *Server) adminAssetsHandler() http.Handler {
 	sub, err := fs.Sub(adminAssetsFS, "admin_assets")
 	if err != nil {

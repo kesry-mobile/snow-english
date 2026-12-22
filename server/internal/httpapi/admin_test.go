@@ -481,7 +481,7 @@ func TestAdminOverviewCounts(t *testing.T) {
 	assertStatus(t, resp, http.StatusOK)
 	resp = env.do(http.MethodPost, "/api/v1/passages/sync", alice.Token, map[string]any{"items": []any{
 		map[string]any{
-			"clientId": "a-p1", "kind": "article", "title": "Alice article",
+			"collectWords": false, "clientId": "a-p1", "kind": "article", "title": "Alice article",
 			"translation": "爱丽丝的文章",
 			"segments": []any{
 				map[string]any{"position": 1, "text": "Alice reads a book."},
@@ -539,7 +539,7 @@ func TestAdminUsersManagement(t *testing.T) {
 	}})
 	assertStatus(t, resp, http.StatusOK)
 	syncResp, _ := env.syncPassages(alice.Token, map[string]any{
-		"clientId": "a-p1", "kind": "sentence", "text": "Alice reads a book.", "translation": "爱丽丝读书。",
+		"collectWords": false, "clientId": "a-p1", "kind": "sentence", "text": "Alice reads a book.", "translation": "爱丽丝读书。",
 	})
 	assertStatus(t, syncResp, http.StatusOK)
 	resp = env.do(http.MethodPost, "/api/v1/checkins", alice.Token, map[string]any{"date": time.Now().UTC().Format("2006-01-02"), "learnedCount": 3})
@@ -761,7 +761,7 @@ func TestAdminUserDeleteCascadeAndIsolation(t *testing.T) {
 	aliceWbID := aliceWbSync.Items[0].ID
 
 	alicePassageResp, alicePassageSync := env.syncPassages(alice.Token, map[string]any{
-		"clientId": "a-p1", "kind": "sentence", "text": "Alice keeps a secret.", "translation": "爱丽丝保守一个秘密。",
+		"collectWords": false, "clientId": "a-p1", "kind": "sentence", "text": "Alice keeps a secret.", "translation": "爱丽丝保守一个秘密。",
 	})
 	assertStatus(t, alicePassageResp, http.StatusOK)
 	alicePassageID := alicePassageSync.Items[0].ID
@@ -786,7 +786,7 @@ func TestAdminUserDeleteCascadeAndIsolation(t *testing.T) {
 	}})
 	assertStatus(t, resp, http.StatusOK)
 	bobPassageResp, bobPassageSync := env.syncPassages(bob.Token, map[string]any{
-		"clientId": "b-p1", "kind": "sentence", "text": "Bob keeps a secret too.", "translation": "鲍勃也保守一个秘密。",
+		"collectWords": false, "clientId": "b-p1", "kind": "sentence", "text": "Bob keeps a secret too.", "translation": "鲍勃也保守一个秘密。",
 	})
 	assertStatus(t, bobPassageResp, http.StatusOK)
 	bobPassageID := bobPassageSync.Items[0].ID
@@ -883,7 +883,7 @@ func TestAdminSubmissionsManagement(t *testing.T) {
 
 	// Alice: a sentence passage and a wordbook entry.
 	alicePassageResp, alicePassageSync := env.syncPassages(alice.Token, map[string]any{
-		"clientId": "a-p1", "kind": "sentence", "text": "Alice keeps a secret.", "translation": "爱丽丝保守一个秘密。",
+		"collectWords": false, "clientId": "a-p1", "kind": "sentence", "text": "Alice keeps a secret.", "translation": "爱丽丝保守一个秘密。",
 		"sourceUrl": "https://example.com/alice",
 	})
 	assertStatus(t, alicePassageResp, http.StatusOK)
@@ -897,7 +897,7 @@ func TestAdminSubmissionsManagement(t *testing.T) {
 
 	// Bob: an article passage with two sentences and a wordbook entry.
 	bobPassageResp, bobPassageSync := env.syncPassages(bob.Token, map[string]any{
-		"clientId": "b-p1", "kind": "article", "title": "Bob Article", "sourceUrl": "https://example.com/bob",
+		"collectWords": false, "clientId": "b-p1", "kind": "article", "title": "Bob Article", "sourceUrl": "https://example.com/bob",
 		"segments": []any{
 			sentenceInput("Bob first sentence.", "鲍勃的第一句。"),
 			sentenceInput("Bob second sentence.", "鲍勃的第二句。"),
