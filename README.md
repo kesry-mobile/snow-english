@@ -1,5 +1,9 @@
 # 雪英语 Snow English
 
+[![Server CI](https://github.com/kesry-mobile/snow-english/actions/workflows/server.yml/badge.svg)](https://github.com/kesry-mobile/snow-english/actions/workflows/server.yml)
+[![Android CI](https://github.com/kesry-mobile/snow-english/actions/workflows/android.yml/badge.svg)](https://github.com/kesry-mobile/snow-english/actions/workflows/android.yml)
+[![Extension CI](https://github.com/kesry-mobile/snow-english/actions/workflows/extension.yml/badge.svg)](https://github.com/kesry-mobile/snow-english/actions/workflows/extension.yml)
+
 一套自托管的英语学习系统：**浏览器里查词 → 服务端沉淀 → 手机上背词**。
 
 | 组件 | 目录 | 技术 | 版本 |
