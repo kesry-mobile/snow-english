@@ -9,10 +9,13 @@ import {
   PASSAGE_SYNC_BATCH_SIZE,
   SYNC_ALARM_NAME,
   SYNC_BATCH_SIZE,
+  isServerConfigured,
   isValidServerUrl,
   normalizeServerUrl,
 } from './shared/constants';
+import { shouldSyncAutoSave } from './shared/autoSave';
 import {
+  createAutoPassageQueueItem,
   createPassageQueueItem,
   enqueuePassage,
   normalizePassageInput,
@@ -383,13 +386,17 @@ async function syncPassageQueue(
  */
 async function syncNowInternal(): Promise<Result<SyncNowResult>> {
   const startedAt = nowIso();
+  const settings = await store.getSettings();
+  if (!isServerConfigured(settings.serverUrl)) {
+    // 未配置真实服务端：保留本地队列，不发起网络请求。
+    return fail('SERVER_NOT_CONFIGURED', '尚未配置服务器，内容已暂存在本地队列');
+  }
   const auth = await store.getAuth();
   if (!auth?.token) {
     await store.setLastSync({ at: startedAt, ok: false, error: 'NEED_LOGIN' });
     return fail('NEED_LOGIN', '尚未登录，内容已保存在本地队列');
   }
 
-  const settings = await store.getSettings();
   const wordResult = await syncWordQueue(settings.serverUrl, auth.token);
   // 401 时句子/文章同步也必然失败，不再重复请求。
   const passageResult = isAuthError(wordResult.error)
@@ -431,10 +438,11 @@ async function syncNowInternal(): Promise<Result<SyncNowResult>> {
 }
 
 /**
- * 保存整句/整篇文章：
- * 1. 规范化 payload 并写入 passageQueue（幂等 clientId + 内容去重）；
- * 2. 已登录则立即同步；200 时从同步结果中取回分析摘要（句子数/单词数/语法点数）；
- * 3. 离线/未登录/失败时保留队列，返回 loginRequired / synced=false。
+ * 保存整句/整篇文章（v0.3.0 起主要由自动保存触发）：
+ * 1. 规范化 payload；auto=true 时使用确定性 clientId（auto- + sha256 前 40 位）；
+ * 2. 写入 passageQueue（幂等 clientId + 内容去重）；
+ * 3. 未配置服务端（空/默认占位）或未登录：只入队，不发起网络请求；
+ * 4. 已配置且已登录：立即同步；200 时取回分析摘要；失败保留队列。
  */
 async function handleSavePassage(
   input: SavePassageInput,
@@ -443,7 +451,17 @@ async function handleSavePassage(
   const normalized = normalizePassageInput(input, fallbackSourceUrl);
   if (!normalized.ok) return fail(normalized.error.code, normalized.error.message);
 
-  const item = createPassageQueueItem(normalized.value);
+  let item: PassageQueueItem;
+  if (input.auto) {
+    try {
+      item = await createAutoPassageQueueItem(normalized.value);
+    } catch {
+      // 极端情况下（无 crypto.subtle）退回随机 clientId，至少不丢内容。
+      item = createPassageQueueItem(normalized.value);
+    }
+  } else {
+    item = createPassageQueueItem(normalized.value);
+  }
   const meta = await store.updatePassageQueue((queue) => {
     const result = enqueuePassage(queue, item);
     return {
@@ -452,11 +470,13 @@ async function handleSavePassage(
     };
   });
 
+  const settings = await store.getSettings();
+  const configured = isServerConfigured(settings.serverUrl);
   const auth = await store.getAuth();
   let synced = false;
   let loginRequired = false;
   let analysis: PassageSummary | null = null;
-  if (auth?.token) {
+  if (shouldSyncAutoSave(settings.serverUrl, Boolean(auth?.token))) {
     const sync = await syncNowInternal();
     if (sync.ok) {
       analysis =
@@ -467,7 +487,7 @@ async function handleSavePassage(
     }
     const remaining = await store.getPassageQueue();
     synced = !remaining.some((entry) => entry.clientId === item.clientId);
-  } else {
+  } else if (configured && !auth?.token) {
     loginRequired = true;
   }
 
@@ -479,11 +499,12 @@ async function handleSavePassage(
     synced,
     loginRequired,
     dropped: meta.dropped,
+    serverConfigured: configured,
     analysis,
   });
 }
 
-/** 让 content script 收集当前页面已翻译的块（供 popup“保存整篇”使用）。 */
+/** 让 content script 收集当前页面已翻译的块（v0.3.0 起自动保存由 content 直接触发；此消息保留兼容/调试）。 */
 async function handleCollectPassages(tabIdInput?: number): Promise<Result<PagePassagePayload>> {
   const tabId = await resolveTabId(tabIdInput);
   if (tabId === null) return fail('NO_TAB', '找不到当前标签页');

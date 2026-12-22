@@ -3,6 +3,25 @@
 All notable changes to the Snow English Chrome extension are documented here.
 Format based on [Keep a Changelog](https://keepachangelog.com/); versioning follows [SemVer](https://semver.org/).
 
+## [0.3.0] - 2026-12-22
+
+### Added
+
+- Auto-save translated content (v0.3.0):
+  - selection translation success automatically saves a `kind=sentence` passage (words, phrases and sentences are all saved);
+  - popup quick translation results also auto-save as a `kind=sentence` passage (with an empty `sourceUrl`);
+  - full-page translation completion, or stopping with translated blocks, automatically saves the translated blocks as a `kind=article` passage;
+  - deterministic auto-save `clientId`: `auto-` + first 40 hex chars of `sha256(kind|normalizedSourceUrl|normalizedText)`, so repeated translations do not create duplicate records;
+  - when the server is not configured (empty or the default placeholder `https://api.snow-english.example`), the user is not logged in, or the network fails, content is only written to the local `passageQueue` and synced later by `syncNow`/alarms;
+  - popup shows the page auto-save status and pending sentence/article counts.
+
+### Changed
+
+- Removed the manual "保存句子", "保存整篇", "加入单词本" and popup quick-save buttons; the translation card now keeps only copy / speak / close plus the auto-save status ("已自动保存" / "已暂存，稍后同步").
+- Removed the obsolete "自动保存单个单词" setting (the server now collects words from saved passages); the context-menu word save remains as an optional supplement.
+- `syncNow` skips network requests while the server is unconfigured, keeping local queues intact.
+- Version bumped to `0.3.0` in `manifest.json` and `package.json` (no new permissions).
+
 ## [0.2.0] - 2026-12-22
 
 ### Added

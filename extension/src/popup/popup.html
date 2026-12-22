@@ -66,11 +66,12 @@
         ></textarea>
         <div class="button-row">
           <button id="quick-translate" class="button button-primary" type="button">翻译</button>
-          <button id="quick-save" class="button" type="button" disabled>加入单词本</button>
         </div>
         <div id="quick-result" class="result-box" hidden></div>
         <p id="quick-meta" class="meta-line" hidden></p>
         <p id="quick-message" class="message" role="status" hidden></p>
+        <p id="quick-auto-status" class="message" role="status">自动保存：—</p>
+        <p class="meta-line">翻译结果会自动保存；离线或未登录时先暂存本地队列，配置并登录后自动同步。</p>
       </section>
 
       <section class="panel" aria-labelledby="page-title">
@@ -91,18 +92,17 @@
           <button id="page-translate" class="button button-primary" type="button">翻译整页</button>
           <button id="page-stop" class="button" type="button" disabled>停止</button>
           <button id="page-restore" class="button" type="button" disabled>恢复原文</button>
-          <button id="page-save-article" class="button" type="button" disabled>保存整篇</button>
         </div>
-        <p id="article-message" class="message" role="status" hidden></p>
+        <p id="page-auto-status" class="message" role="status">自动保存：—</p>
         <p id="page-message" class="message" role="status" hidden></p>
       </section>
 
       <section class="panel" aria-labelledby="update-title">
         <div class="panel-head">
           <h2 id="update-title">版本与更新</h2>
-          <span id="update-pill" class="pill pill-muted">v0.2.0</span>
+          <span id="update-pill" class="pill pill-muted">v0.3.0</span>
         </div>
-        <p class="meta-line">当前版本：<span id="current-version">0.2.0</span> · 更新源：GitHub Releases</p>
+        <p class="meta-line">当前版本：<span id="current-version">0.3.0</span> · 更新源：GitHub Releases</p>
         <p id="update-info" class="meta-line">点击“检查更新”查询最新版本。</p>
         <div class="button-row">
           <button id="check-update" class="button" type="button">检查更新</button>
@@ -115,7 +115,7 @@
       </section>
 
       <footer class="app-footer">
-        <span>v<span id="version">0.2.0</span></span>
+        <span>v<span id="version">0.3.0</span></span>
         <span>免费翻译 · 无需 API Key</span>
       </footer>
     </main>

@@ -63,7 +63,6 @@ export function sanitizeSettings(raw: unknown): Settings {
   if (input.bilingualStyle === 'below' || input.bilingualStyle === 'inline') {
     settings.bilingualStyle = input.bilingualStyle;
   }
-  if (typeof input.autoSaveWord === 'boolean') settings.autoSaveWord = input.autoSaveWord;
   if (typeof input.selectionButton === 'boolean') settings.selectionButton = input.selectionButton;
   if (typeof input.syncIntervalMin === 'number' && Number.isFinite(input.syncIntervalMin)) {
     settings.syncIntervalMin = Math.min(

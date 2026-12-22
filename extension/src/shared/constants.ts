@@ -7,7 +7,7 @@ import type {
 } from './types';
 
 /** 扩展版本号需与 manifest.json / package.json 保持一致（CI 会校验后两者）。 */
-export const EXTENSION_VERSION = '0.2.0';
+export const EXTENSION_VERSION = '0.3.0';
 
 export const STORAGE_KEYS = {
   settings: 'settings',
@@ -24,7 +24,6 @@ export const DEFAULT_SETTINGS: Settings = {
   targetLang: 'zh-Hans',
   provider: 'auto',
   bilingualStyle: 'below',
-  autoSaveWord: true,
   syncIntervalMin: 5,
   selectionButton: true,
 };
@@ -118,6 +117,16 @@ export function normalizeServerUrl(value: unknown): string {
   if (typeof value !== 'string') return DEFAULT_SETTINGS.serverUrl;
   const trimmed = value.trim().replace(/\/+$/, '');
   return trimmed || DEFAULT_SETTINGS.serverUrl;
+}
+
+/**
+ * 是否已配置真实服务端：空值或默认占位地址（https://api.snow-english.example）视为未配置。
+ * 未配置时自动保存只写入本地 passageQueue，不发起网络同步。
+ */
+export function isServerConfigured(value: unknown): boolean {
+  if (typeof value !== 'string') return false;
+  const trimmed = value.trim().replace(/\/+$/, '');
+  return trimmed !== '' && trimmed !== DEFAULT_SERVER_URL;
 }
 
 /** 校验服务器地址是否为合法的 http(s) URL。 */

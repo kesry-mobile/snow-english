@@ -116,6 +116,62 @@ export function createPassageQueueItem(
   };
 }
 
+/** 自动保存 clientId 的 URL 归一化：去掉 #hash 与末尾 /。 */
+export function normalizeAutoSourceUrl(sourceUrl: string): string {
+  return (sourceUrl ?? '').trim().split('#')[0].replace(/\/+$/, '');
+}
+
+/** 自动保存 clientId 的文本归一化：trim + 折叠空白。 */
+export function normalizeAutoText(text: string): string {
+  return (text ?? '').replace(/\s+/g, ' ').trim();
+}
+
+/** 段落文本归一化：每段折叠空白后按 \n 连接（保持段落边界）。 */
+export function normalizeAutoPassageText(segments: readonly PassageSegment[]): string {
+  return segments
+    .map((segment) => normalizeAutoText(segment.text))
+    .filter((text) => text.length > 0)
+    .join('\n');
+}
+
+/** 自动保存 clientId 的哈希输入：kind|normalizedSourceUrl|normalizedText。 */
+export function autoPassageClientIdInput(
+  kind: PassageKind,
+  sourceUrl: string,
+  segments: readonly PassageSegment[],
+): string {
+  return `${kind}|${normalizeAutoSourceUrl(sourceUrl)}|${normalizeAutoPassageText(segments)}`;
+}
+
+async function sha256Hex(text: string): Promise<string> {
+  const data = new TextEncoder().encode(text);
+  const digest = await crypto.subtle.digest('SHA-256', data);
+  return Array.from(new Uint8Array(digest))
+    .map((byte) => byte.toString(16).padStart(2, '0'))
+    .join('');
+}
+
+/**
+ * 自动保存的确定性 clientId：
+ * auto- + sha256(kind + "|" + normalizedSourceUrl + "|" + normalizedText) 前 40 位。
+ */
+export async function autoPassageClientId(
+  kind: PassageKind,
+  sourceUrl: string,
+  segments: readonly PassageSegment[],
+): Promise<string> {
+  const hash = await sha256Hex(autoPassageClientIdInput(kind, sourceUrl, segments));
+  return `auto-${hash.slice(0, 40)}`;
+}
+
+/** 自动保存队列项：使用确定性 clientId（重复翻译同一句/同一篇得到同一 clientId）。 */
+export async function createAutoPassageQueueItem(
+  input: NormalizedPassageInput,
+): Promise<PassageQueueItem> {
+  const clientId = await autoPassageClientId(input.kind, input.sourceUrl, input.segments);
+  return createPassageQueueItem(input, { clientId });
+}
+
 /** 内容去重键：同一页面上相同 kind + 原文文本的整句/整篇只保留一条待同步记录。 */
 export function passageDedupeKey(
   item: Pick<PassageQueueItem, 'kind' | 'sourceUrl' | 'segments'>,
@@ -239,7 +295,7 @@ export function formatPassageSummary(
   return parts.join(' · ');
 }
 
-/** 保存成功/暂存后的用户提示（content 卡片与 popup 共用）。 */
+/** v0.2.0 手动保存文案（保留给兼容/测试；v0.3.0 自动保存使用 autoSave.ts 的 autoSaveStatusText）。 */
 export function describePassageSave(label: string, result: SavePassageResult): string {
   if (result.analysis) {
     return `已保存${label}：${formatPassageSummary(result.analysis)}`;

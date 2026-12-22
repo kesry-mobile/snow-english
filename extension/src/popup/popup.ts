@@ -1,18 +1,22 @@
 import {
   DEFAULT_SERVER_URL,
   PROVIDER_SHORT_LABELS,
+  isServerConfigured,
 } from '../shared/constants';
-import { describePassageSave } from '../shared/passages';
+import {
+  autoSaveStatusFromResult,
+  autoSaveStatusText,
+  buildAutoQuickPassage,
+} from '../shared/autoSave';
 import type {
   ApplyUpdateData,
+  AutoSaveStatus,
   BilingualStyle,
   LastSync,
   Message,
-  PagePassagePayload,
   PageState,
   Result,
   SavePassageResult,
-  SaveWordResult,
   StatusData,
   SyncNowResult,
   TestServerResult,
@@ -46,10 +50,10 @@ const els = {
   syncMessage: byId<HTMLParagraphElement>('sync-message'),
   quickInput: byId<HTMLTextAreaElement>('quick-input'),
   quickTranslate: byId<HTMLButtonElement>('quick-translate'),
-  quickSave: byId<HTMLButtonElement>('quick-save'),
   quickResult: byId<HTMLDivElement>('quick-result'),
   quickMeta: byId<HTMLParagraphElement>('quick-meta'),
   quickMessage: byId<HTMLParagraphElement>('quick-message'),
+  quickAutoStatus: byId<HTMLParagraphElement>('quick-auto-status'),
   pagePill: byId<HTMLSpanElement>('page-pill'),
   pageDetail: byId<HTMLParagraphElement>('page-detail'),
   pageToggle: byId<HTMLInputElement>('page-toggle'),
@@ -58,8 +62,7 @@ const els = {
   pageTranslate: byId<HTMLButtonElement>('page-translate'),
   pageStop: byId<HTMLButtonElement>('page-stop'),
   pageRestore: byId<HTMLButtonElement>('page-restore'),
-  pageSaveArticle: byId<HTMLButtonElement>('page-save-article'),
-  articleMessage: byId<HTMLParagraphElement>('article-message'),
+  pageAutoStatus: byId<HTMLParagraphElement>('page-auto-status'),
   pageMessage: byId<HTMLParagraphElement>('page-message'),
   updatePill: byId<HTMLSpanElement>('update-pill'),
   currentVersion: byId<HTMLSpanElement>('current-version'),
@@ -72,13 +75,16 @@ const els = {
 
 let activeTabId: number | null = null;
 let statusData: StatusData | null = null;
+let lastStatusAt = 0;
 let pageState: PageState | null = null;
 let pageUnavailable = false;
-let quickTranslation: { text: string; translation: string } | null = null;
+let pageAutoSaveObservedAt = 0;
 let quickBusy = false;
+let quickRequestSeq = 0;
+let quickAutoSaveStatus: AutoSaveStatus = 'none';
+let quickAutoSaveObservedAt = 0;
 let syncing = false;
 let updateBusy = false;
-let articleSaved = false;
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -174,6 +180,7 @@ async function refreshStatus(): Promise<void> {
     return;
   }
   statusData = result.data;
+  lastStatusAt = Date.now();
   const {
     loggedIn,
     username,
@@ -192,6 +199,8 @@ async function refreshStatus(): Promise<void> {
   els.lastSync.textContent = formatLastSync(lastSync);
   els.lastSync.title = lastSync ? new Date(lastSync.at).toLocaleString('zh-CN') : '';
   els.goLogin.textContent = loggedIn ? '账号设置' : '登录 / 注册';
+  if (pageState) renderPageState();
+  renderQuickAutoSaveStatus();
 }
 
 async function refreshConnection(): Promise<void> {
@@ -247,6 +256,8 @@ async function handleSyncNow(): Promise<void> {
         'muted',
       );
     }
+  } else if (result.error.code === 'SERVER_NOT_CONFIGURED') {
+    setMessage(els.syncMessage, '尚未配置服务器地址，内容会先暂存在本地队列', 'muted');
   } else if (result.error.code === 'NEED_LOGIN') {
     setMessage(els.syncMessage, '请先登录（点击“登录 / 注册”或右上角设置）', 'error');
   } else {
@@ -276,24 +287,24 @@ async function handleQuickTranslate(): Promise<void> {
     return;
   }
 
+  const seq = ++quickRequestSeq;
+  quickAutoSaveStatus = 'none';
+  quickAutoSaveObservedAt = 0;
+  renderQuickAutoSaveStatus();
   quickBusy = true;
   els.quickTranslate.disabled = true;
   els.quickTranslate.textContent = '翻译中…';
-  els.quickSave.disabled = true;
-  els.quickSave.textContent = '加入单词本';
   hideMessage(els.quickMessage);
   els.quickMeta.hidden = true;
   els.quickResult.hidden = false;
   els.quickResult.textContent = '翻译中…';
-  quickTranslation = null;
 
   const result = await safeSend<TranslateResponseData>({ type: 'translate', text, from: 'auto' });
   if (result.ok) {
-    quickTranslation = { text, translation: result.data.text };
     els.quickResult.textContent = result.data.text;
     els.quickMeta.hidden = false;
     els.quickMeta.textContent = providerSummary(result.data);
-    els.quickSave.disabled = false;
+    void autoSaveQuickTranslation(text, result.data.text, seq);
   } else {
     els.quickResult.hidden = true;
     setMessage(els.quickMessage, `翻译失败：${result.error.message}`, 'error');
@@ -304,33 +315,30 @@ async function handleQuickTranslate(): Promise<void> {
   quickBusy = false;
 }
 
-async function handleQuickSave(): Promise<void> {
-  if (!quickTranslation) return;
-  els.quickSave.disabled = true;
-  const result = await safeSend<SaveWordResult>({
-    type: 'saveWord',
-    word: quickTranslation.text.slice(0, 200),
-    translation: quickTranslation.translation,
-    context: quickTranslation.text.slice(0, 300),
-    sourceUrl: '',
+async function autoSaveQuickTranslation(
+  text: string,
+  translation: string,
+  seq: number,
+): Promise<void> {
+  quickAutoSaveStatus = 'saving';
+  quickAutoSaveObservedAt = 0;
+  renderQuickAutoSaveStatus();
+  const saved = await safeSend<SavePassageResult>({
+    type: 'savePassage',
+    ...buildAutoQuickPassage(text, translation),
   });
-  if (result.ok) {
-    const message = result.data.synced
-      ? '已加入单词本并同步'
-      : result.data.loginRequired
-        ? '已暂存到本地队列，登录后自动同步'
-        : '已加入单词本，等待同步';
-    setMessage(els.quickMessage, result.data.duplicate ? '该内容已在待同步队列中' : message, 'ok');
-    if (result.data.duplicate) {
-      els.quickSave.disabled = true;
-    } else {
-      els.quickSave.textContent = result.data.synced ? '已保存' : '已暂存';
-    }
-    await refreshStatus();
-  } else {
-    setMessage(els.quickMessage, `保存失败：${result.error.message}`, 'error');
-    els.quickSave.disabled = false;
+  if (seq !== quickRequestSeq) return;
+  if (!saved.ok) {
+    quickAutoSaveStatus = 'error';
+    quickAutoSaveObservedAt = 0;
+    renderQuickAutoSaveStatus();
+    return;
   }
+  quickAutoSaveStatus = autoSaveStatusFromResult(saved.data);
+  quickAutoSaveObservedAt = quickAutoSaveStatus === 'queued' ? Date.now() : 0;
+  renderQuickAutoSaveStatus();
+  // 刷新待同步数；若已登录且待同步归零，queued 状态会升级为“已自动保存”。
+  await refreshStatus();
 }
 
 // ---------------------------------------------------------------------------
@@ -339,6 +347,39 @@ async function handleQuickSave(): Promise<void> {
 
 function isToggleOn(state: PageState): boolean {
   return state.state === 'translating' || state.translatedCount > 0;
+}
+
+function autoSaveStatusView(
+  status: AutoSaveStatus,
+  observedAt = 0,
+): { text: string; kind: 'muted' | 'ok' | 'error' } {
+  if (status === 'saved') return { text: `自动保存：${autoSaveStatusText('saved')}`, kind: 'ok' };
+  if (status === 'queued') {
+    // 之前暂存的内容在登录/配置服务器后由 syncNow/alarm 同步；待同步数归零时显示“已自动保存”。
+    const canSync = Boolean(statusData?.loggedIn) && isServerConfigured(statusData?.serverUrl ?? '');
+    if (canSync && (statusData?.pendingPassages ?? 0) === 0 && lastStatusAt >= observedAt) {
+      return { text: `自动保存：${autoSaveStatusText('saved')}`, kind: 'ok' };
+    }
+    return { text: `自动保存：${autoSaveStatusText('queued')}`, kind: 'muted' };
+  }
+  if (status === 'saving') return { text: `自动保存：${autoSaveStatusText('saving')}`, kind: 'muted' };
+  if (status === 'error') return { text: `自动保存：${autoSaveStatusText('error')}`, kind: 'error' };
+  return { text: '自动保存：—', kind: 'muted' };
+}
+
+function renderPageAutoSaveStatus(state: PageState | null): void {
+  const status = state?.autoSaveStatus ?? 'none';
+  if (status === 'none') {
+    setMessage(els.pageAutoStatus, '自动保存：翻译完成后自动保存', 'muted');
+    return;
+  }
+  const view = autoSaveStatusView(status, pageAutoSaveObservedAt);
+  setMessage(els.pageAutoStatus, view.text, view.kind);
+}
+
+function renderQuickAutoSaveStatus(): void {
+  const view = autoSaveStatusView(quickAutoSaveStatus, quickAutoSaveObservedAt);
+  setMessage(els.quickAutoStatus, view.text, view.kind);
 }
 
 function renderPageState(): void {
@@ -352,22 +393,13 @@ function renderPageState(): void {
     els.pageTranslate.disabled = true;
     els.pageStop.disabled = true;
     els.pageRestore.disabled = true;
-    els.pageSaveArticle.disabled = true;
-    els.pageSaveArticle.textContent = '保存整篇';
-    articleSaved = false;
-    hideMessage(els.articleMessage);
+    setMessage(els.pageAutoStatus, '自动保存：—', 'muted');
     return;
   }
 
   const state = pageState;
   const styleLabel = state.style === 'inline' ? '行内追加' : '原文下方';
-  if (state.state === 'translating' || state.state === 'idle' || state.translatedCount === 0) {
-    articleSaved = false;
-    els.pageSaveArticle.textContent = '保存整篇';
-  }
-  if (state.state === 'translating' || state.state === 'idle') {
-    hideMessage(els.articleMessage);
-  }
+  renderPageAutoSaveStatus(state);
   els.pageToggle.disabled = false;
   els.pageToggle.checked = isToggleOn(state);
   els.pageProgress.hidden = state.state !== 'translating';
@@ -409,9 +441,6 @@ function renderPageState(): void {
       break;
   }
 
-  const canSaveArticle = state.translatedCount > 0 && state.state !== 'translating';
-  els.pageSaveArticle.disabled = !canSaveArticle || articleSaved;
-  if (articleSaved) els.pageSaveArticle.textContent = '已保存';
 }
 
 async function refreshPageState(): Promise<void> {
@@ -425,10 +454,12 @@ async function refreshPageState(): Promise<void> {
   if (result.ok) {
     pageUnavailable = false;
     pageState = result.data;
+    pageAutoSaveObservedAt = 0;
     hideMessage(els.pageMessage);
   } else {
     pageUnavailable = true;
     pageState = null;
+    pageAutoSaveObservedAt = 0;
   }
   renderPageState();
 }
@@ -450,6 +481,7 @@ async function handlePageTranslate(): Promise<void> {
   }
   pageUnavailable = false;
   pageState = result.data.state;
+  pageAutoSaveObservedAt = 0;
   renderPageState();
   if (!result.data.started) {
     if (result.data.reason === 'NO_BLOCKS') {
@@ -481,6 +513,7 @@ async function handlePageToggle(): Promise<void> {
     }
     pageUnavailable = false;
     pageState = result.data.state;
+    pageAutoSaveObservedAt = 0;
     renderPageState();
     if (!result.data.started) {
       if (result.data.reason === 'NO_BLOCKS') {
@@ -500,7 +533,16 @@ async function handlePageToggle(): Promise<void> {
     return;
   }
   const style: BilingualStyle = pageState?.style ?? statusData?.settings.bilingualStyle ?? 'below';
-  pageState = { state: 'idle', done: 0, total: 0, failed: 0, style, translatedCount: 0 };
+  pageState = {
+    state: 'idle',
+    done: 0,
+    total: 0,
+    failed: 0,
+    style,
+    translatedCount: 0,
+    autoSaveStatus: 'none',
+  };
+  pageAutoSaveObservedAt = 0;
   pageUnavailable = false;
   renderPageState();
 }
@@ -528,50 +570,18 @@ async function handlePageRestore(): Promise<void> {
   }
   const style: BilingualStyle =
     pageState?.style ?? statusData?.settings.bilingualStyle ?? 'below';
-  pageState = { state: 'idle', done: 0, total: 0, failed: 0, style, translatedCount: 0 };
+  pageState = {
+    state: 'idle',
+    done: 0,
+    total: 0,
+    failed: 0,
+    style,
+    translatedCount: 0,
+    autoSaveStatus: 'none',
+  };
+  pageAutoSaveObservedAt = 0;
   pageUnavailable = false;
   renderPageState();
-}
-
-async function handleSaveArticle(): Promise<void> {
-  if (activeTabId === null) return;
-  hideMessage(els.articleMessage);
-  els.pageSaveArticle.disabled = true;
-
-  const collected = await safeSend<PagePassagePayload>({
-    type: 'collectPassages',
-    tabId: activeTabId,
-  });
-  if (!collected.ok) {
-    setMessage(els.articleMessage, `收集译文失败：${collected.error.message}`, 'error');
-    els.pageSaveArticle.disabled = false;
-    return;
-  }
-  if (collected.data.segments.length === 0) {
-    setMessage(els.articleMessage, '当前页面还没有已翻译的段落，请先翻译整页。', 'muted');
-    els.pageSaveArticle.disabled = false;
-    return;
-  }
-
-  const saved = await safeSend<SavePassageResult>({
-    type: 'savePassage',
-    kind: 'article',
-    title: collected.data.title,
-    sourceUrl: collected.data.sourceUrl,
-    segments: collected.data.segments,
-    collectWords: true,
-  });
-  if (!saved.ok) {
-    setMessage(els.articleMessage, `保存整篇失败：${saved.error.message}`, 'error');
-    els.pageSaveArticle.disabled = false;
-    return;
-  }
-
-  articleSaved = true;
-  els.pageSaveArticle.textContent = saved.data.synced ? '已保存' : '已暂存';
-  els.pageSaveArticle.disabled = true;
-  setMessage(els.articleMessage, describePassageSave('整篇', saved.data), 'ok');
-  await refreshStatus();
 }
 
 // ---------------------------------------------------------------------------
@@ -691,6 +701,13 @@ function handleRuntimeMessage(rawMessage: unknown): boolean {
   if (typeof message.tabId !== 'number' || message.tabId !== activeTabId) return false;
 
   const previous = pageState;
+  const previousAuto = previous?.autoSaveStatus ?? 'none';
+  const nextAuto = message.autoSaveStatus ?? previousAuto;
+  if (nextAuto === 'queued' && previousAuto !== 'queued') {
+    pageAutoSaveObservedAt = Date.now();
+  } else if (nextAuto !== 'queued') {
+    pageAutoSaveObservedAt = 0;
+  }
   pageState = {
     state: message.state,
     done: message.done,
@@ -699,9 +716,13 @@ function handleRuntimeMessage(rawMessage: unknown): boolean {
     style: message.style ?? previous?.style ?? statusData?.settings.bilingualStyle ?? 'below',
     translatedCount:
       message.translatedCount ?? (message.state === 'idle' ? 0 : (previous?.translatedCount ?? 0)),
+    autoSaveStatus: nextAuto,
   };
   pageUnavailable = false;
   renderPageState();
+  if ((nextAuto === 'saved' || nextAuto === 'queued') && nextAuto !== previousAuto) {
+    void refreshStatus();
+  }
   return false;
 }
 
@@ -713,9 +734,6 @@ function bindEvents(): void {
   });
   els.quickTranslate.addEventListener('click', () => {
     void handleQuickTranslate();
-  });
-  els.quickSave.addEventListener('click', () => {
-    void handleQuickSave();
   });
   els.quickInput.addEventListener('keydown', (event) => {
     if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
@@ -734,9 +752,6 @@ function bindEvents(): void {
   });
   els.pageRestore.addEventListener('click', () => {
     void handlePageRestore();
-  });
-  els.pageSaveArticle.addEventListener('click', () => {
-    void handleSaveArticle();
   });
   els.checkUpdate.addEventListener('click', () => {
     void handleCheckUpdate();

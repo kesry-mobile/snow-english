@@ -5,10 +5,17 @@ import {
   PAGE_TRANSLATE_CONCURRENCY,
   PROVIDER_SHORT_LABELS,
 } from './shared/constants';
-import { describePassageSave } from './shared/passages';
+import {
+  autoSaveStatusFromResult,
+  autoSaveStatusText,
+  buildAutoArticlePassage,
+  buildAutoSentencePassage,
+  shouldAutoSavePage,
+} from './shared/autoSave';
 import { translateChromeBuiltin } from './shared/providers/chromeBuiltin';
 import { getSettings, sanitizeSettings } from './shared/storage';
 import type {
+  AutoSaveStatus,
   BilingualStyle,
   Message,
   PagePassagePayload,
@@ -18,7 +25,6 @@ import type {
   PassageSegment,
   Result,
   SavePassageResult,
-  SaveWordResult,
   Settings,
   TranslatePagePayload,
   TranslateResponseData,
@@ -29,7 +35,7 @@ import { ProviderError } from './shared/types';
 
 /**
  * 雪英语内容脚本：
- * 1. 划词翻译：mouseup 显示悬浮按钮 → 译文卡片（原文/译文/复制/朗读/加入单词本/关闭）；
+ * 1. 划词翻译：mouseup 显示悬浮按钮 → 译文卡片（原文/译文/复制/朗读/关闭），翻译成功后自动保存 passage；
  * 2. 整页双语对照翻译：收集块级元素，并发 3 翻译，below/inline 两种插入方式，可停止/恢复/重新翻译；
  * 3. 响应 background 转发的消息（整页翻译、右键菜单、Chrome 内置翻译）。
  *
@@ -56,8 +62,6 @@ interface SnowUi {
   cardStatus: HTMLDivElement;
   copyButton: HTMLButtonElement;
   speakButton: HTMLButtonElement;
-  saveSentenceButton: HTMLButtonElement;
-  saveButton: HTMLButtonElement;
   closeButton: HTMLButtonElement;
   toast: HTMLDivElement;
   toastTimer: number | null;
@@ -66,8 +70,7 @@ interface SnowUi {
 interface CardState {
   text: string;
   translation: string;
-  saved: boolean;
-  sentenceSaved: boolean;
+  autoSaveStatus: AutoSaveStatus;
   rect: DOMRect | null;
   sourceUrl: string;
   context: string;
@@ -91,7 +94,6 @@ interface PageRun {
 
 interface OpenCardOptions {
   rect: DOMRect | null;
-  autoSave: boolean;
   context?: string;
   sourceUrl?: string;
 }
@@ -103,6 +105,7 @@ let pendingSelection: PendingSelection | null = null;
 let currentCard: CardState | null = null;
 let cardRequestSeq = 0;
 let pageRun: PageRun | null = null;
+let pageAutoSaveSeq = 0;
 let lastPageState: PageState = {
   state: 'idle',
   done: 0,
@@ -110,6 +113,7 @@ let lastPageState: PageState = {
   failed: 0,
   style: 'below',
   translatedCount: 0,
+  autoSaveStatus: 'none',
 };
 
 // ---------------------------------------------------------------------------
@@ -130,11 +134,6 @@ function errorMessage(error: unknown): string {
 
 function normalizeText(text: string): string {
   return text.replace(/\s+/g, ' ').trim();
-}
-
-function isSingleWord(text: string): boolean {
-  const trimmed = text.trim();
-  return trimmed.length > 0 && trimmed.length <= 50 && /^[A-Za-z][A-Za-z'’-]*$/u.test(trimmed);
 }
 
 function el<K extends keyof HTMLElementTagNameMap>(
@@ -218,13 +217,7 @@ function ensureUi(): SnowUi {
   copyButton.type = 'button';
   const speakButton = el('button', 'snow-btn snow-btn-ghost', '朗读');
   speakButton.type = 'button';
-  const saveSentenceButton = el('button', 'snow-btn snow-btn-ghost', '保存句子');
-  saveSentenceButton.type = 'button';
-  saveSentenceButton.hidden = true;
-  saveSentenceButton.title = '把整句保存到雪英语，服务端会分析语法并提取单词';
-  const saveButton = el('button', 'snow-btn snow-btn-primary', '加入单词本');
-  saveButton.type = 'button';
-  actions.append(copyButton, speakButton, saveSentenceButton, saveButton);
+  actions.append(copyButton, speakButton);
 
   card.append(head, source, translation, status, actions);
 
@@ -245,8 +238,6 @@ function ensureUi(): SnowUi {
     cardStatus: status,
     copyButton,
     speakButton,
-    saveSentenceButton,
-    saveButton,
     closeButton,
     toast,
     toastTimer: null,
@@ -272,18 +263,12 @@ function attachUiListeners(): void {
     const context = pending?.context ?? getContextForSelection();
     pendingSelection = null;
     hideTrigger();
-    void openTranslationCard(text, { rect, autoSave: true, context });
+    void openTranslationCard(text, { rect, context });
   });
 
   current.closeButton.addEventListener('click', () => closeCard());
   current.copyButton.addEventListener('click', () => {
     void copyCurrentTranslation();
-  });
-  current.saveButton.addEventListener('click', () => {
-    void saveCurrentCard();
-  });
-  current.saveSentenceButton.addEventListener('click', () => {
-    void saveCurrentSentence();
   });
   current.speakButton.addEventListener('click', () => speakCurrentCard());
 
@@ -566,8 +551,7 @@ async function openTranslationCard(rawText: string, options: OpenCardOptions): P
   currentCard = {
     text,
     translation: '',
-    saved: false,
-    sentenceSaved: false,
+    autoSaveStatus: 'none',
     rect,
     sourceUrl,
     context,
@@ -585,11 +569,6 @@ async function openTranslationCard(rawText: string, options: OpenCardOptions): P
   current.cardStatus.hidden = true;
   current.cardStatus.textContent = '';
   current.cardStatus.classList.remove('snow-status-error');
-  current.saveButton.disabled = false;
-  current.saveButton.textContent = '加入单词本';
-  current.saveSentenceButton.hidden = true;
-  current.saveSentenceButton.disabled = true;
-  current.saveSentenceButton.textContent = '保存句子';
   current.copyButton.disabled = true;
   positionCard(current, rect);
 
@@ -619,118 +598,27 @@ async function openTranslationCard(rawText: string, options: OpenCardOptions): P
   current.cardTranslation.classList.remove('snow-error');
   current.cardMeta.textContent = providerLabel(result.data);
   current.copyButton.disabled = false;
-  // 单个单词只提供“加入单词本”；多词/句子额外提供“保存句子”（服务端分析语法并提取单词）。
-  current.saveSentenceButton.hidden = isSingleWord(text);
-  current.saveSentenceButton.disabled = isSingleWord(text);
   positionCard(current, rect);
 
-  // 自动保存单个单词（仅划词按钮触发的翻译；右键菜单“翻译选中文本”不自动保存）。
-  if (options.autoSave && settings.autoSaveWord && isSingleWord(text)) {
-    const saved = await requestSaveWord(text, result.data.text, context, sourceUrl, current);
-    if (saved && seq === cardRequestSeq && currentCard) {
-      current.saveButton.disabled = true;
-      current.saveButton.textContent = saved.synced ? '已保存' : '已暂存';
-      showCardStatus(
-        current,
-        saved.synced
-          ? '已自动加入单词本并同步'
-          : saved.loginRequired
-            ? '已自动加入单词本，登录后自动同步'
-            : '已自动加入单词本，等待同步',
-      );
-    }
-  }
+  // 翻译成功即自动保存 passage（单词/短语/句子统一 kind=sentence）。
+  void autoSaveCardPassage(current, currentCard, seq);
 }
 
-async function requestSaveWord(
-  word: string,
-  translation: string,
-  context: string,
-  sourceUrl: string,
-  current: SnowUi,
-): Promise<SaveWordResult | null> {
-  const result = await sendToBackground<SaveWordResult>({
-    type: 'saveWord',
-    word,
-    translation,
-    context: context || undefined,
-    sourceUrl: sourceUrl || undefined,
-  });
-  if (!result.ok) {
-    showCardStatus(current, `保存失败：${result.error.message}`, true);
-    return null;
-  }
-  if (currentCard) currentCard.saved = true;
-  return result.data;
-}
-
-async function saveCurrentCard(): Promise<void> {
-  const current = ensureUi();
-  const card = currentCard;
-  if (!card || card.status !== 'done' || !card.translation) return;
-  if (card.saved) {
-    showToast('已在单词本中');
-    return;
-  }
-
-  current.saveButton.disabled = true;
-  const saved = await requestSaveWord(card.text, card.translation, card.context, card.sourceUrl, current);
-  if (currentCard !== card) return;
-  if (!saved) {
-    current.saveButton.disabled = false;
-    return;
-  }
-  current.saveButton.disabled = true;
-  current.saveButton.textContent = saved.synced ? '已保存' : '已暂存';
-  showCardStatus(
-    current,
-    saved.synced ? '已加入单词本并同步' : saved.loginRequired ? '已暂存，登录后自动同步' : '已加入单词本，等待同步',
-  );
-  showToast(saved.synced ? '已加入单词本并同步' : '已暂存到本地队列');
-}
-
-async function saveCurrentSentence(): Promise<void> {
-  const current = ensureUi();
-  const card = currentCard;
-  if (!card || card.status !== 'done' || !card.translation) return;
-  if (isSingleWord(card.text)) {
-    showToast('单个单词请使用“加入单词本”');
-    return;
-  }
-  if (card.sentenceSaved) {
-    showToast('该句子已保存');
-    return;
-  }
-
-  current.saveSentenceButton.disabled = true;
+async function autoSaveCardPassage(current: SnowUi, card: CardState, seq: number): Promise<void> {
+  card.autoSaveStatus = 'saving';
+  showCardStatus(current, autoSaveStatusText('saving'));
   const result = await sendToBackground<SavePassageResult>({
     type: 'savePassage',
-    kind: 'sentence',
-    title: '',
-    sourceUrl: card.sourceUrl,
-    segments: [{ text: card.text, translation: card.translation }],
-    collectWords: true,
+    ...buildAutoSentencePassage(card.text, card.translation, card.sourceUrl),
   });
-  if (currentCard !== card) return;
+  if (seq !== cardRequestSeq || currentCard !== card) return;
   if (!result.ok) {
-    current.saveSentenceButton.disabled = false;
-    showCardStatus(current, `保存句子失败：${result.error.message}`, true);
+    card.autoSaveStatus = 'error';
+    showCardStatus(current, autoSaveStatusText('error'), true);
     return;
   }
-
-  card.sentenceSaved = true;
-  current.saveSentenceButton.disabled = true;
-  current.saveSentenceButton.textContent = result.data.synced ? '已保存' : '已暂存';
-  showCardStatus(current, describePassageSave('句子', result.data));
-  showToast(
-    result.data.analysis
-      ? '句子已保存并完成分析'
-      : result.data.synced
-        ? '句子已保存'
-        : result.data.loginRequired
-          ? '句子已暂存，登录后自动同步'
-          : '句子已暂存到本地队列',
-  );
+  card.autoSaveStatus = autoSaveStatusFromResult(result.data);
+  showCardStatus(current, autoSaveStatusText(card.autoSaveStatus));
 }
 
 async function copyCurrentTranslation(): Promise<void> {
@@ -945,6 +833,7 @@ function updateTranslatingState(run: PageRun): void {
     failed: run.failed,
     style: run.style,
     translatedCount: countTranslated(),
+    autoSaveStatus: 'none',
   };
   broadcastProgress('translating');
 }
@@ -1018,19 +907,26 @@ async function runPageTranslation(blocks: Element[], run: PageRun): Promise<void
   const workerCount = Math.min(PAGE_TRANSLATE_CONCURRENCY, blocks.length);
   await Promise.all(Array.from({ length: workerCount }, () => worker()));
 
+  const cancelled = pageRun !== run;
   run.finished = true;
   if (pageRun === run) pageRun = null;
+  if (cancelled) return;
 
   const state: PageTranslateState = signal.aborted ? 'stopped' : 'translated';
+  const translatedCount = countTranslated();
   lastPageState = {
     state,
     done: run.done,
     total: run.total,
     failed: run.failed,
     style: run.style,
-    translatedCount: countTranslated(),
+    translatedCount,
+    autoSaveStatus: 'none',
   };
   broadcastProgress(state);
+  if (shouldAutoSavePage(state, translatedCount)) {
+    void autoSavePageArticle();
+  }
 }
 
 function currentPageState(): PageState {
@@ -1048,6 +944,7 @@ function broadcastProgress(state: PageTranslateState): void {
     failed: lastPageState.failed,
     style: lastPageState.style,
     translatedCount: countTranslated(),
+    autoSaveStatus: lastPageState.autoSaveStatus,
   };
   try {
     const result = chrome.runtime.sendMessage(progress) as unknown;
@@ -1077,12 +974,14 @@ function startPageTranslation(options: { force?: boolean } = {}): TranslatePageP
       failed: 0,
       style: settings.bilingualStyle,
       translatedCount,
+      autoSaveStatus: translatedCount > 0 ? lastPageState.autoSaveStatus ?? 'none' : 'none',
     };
     broadcastProgress(lastPageState.state);
     return { started: false, reason: 'NO_BLOCKS', state: currentPageState() };
   }
 
   const style = settings.bilingualStyle;
+  pageAutoSaveSeq += 1;
   const run: PageRun = {
     abort: new AbortController(),
     total: blocks.length,
@@ -1099,6 +998,7 @@ function startPageTranslation(options: { force?: boolean } = {}): TranslatePageP
     failed: 0,
     style,
     translatedCount: countTranslated(),
+    autoSaveStatus: 'none',
   };
   broadcastProgress('translating');
   void runPageTranslation(blocks, run).catch((error) => {
@@ -1119,11 +1019,13 @@ function stopPageTranslation(): void {
     failed: run.failed,
     style: run.style,
     translatedCount: countTranslated(),
+    autoSaveStatus: 'none',
   };
   broadcastProgress('stopped');
 }
 
 function restorePageTranslations(options: { silent?: boolean } = {}): void {
+  pageAutoSaveSeq += 1;
   if (pageRun && !pageRun.finished) {
     pageRun.abort.abort();
     pageRun.finished = true;
@@ -1143,11 +1045,12 @@ function restorePageTranslations(options: { silent?: boolean } = {}): void {
     failed: 0,
     style: settings.bilingualStyle,
     translatedCount: 0,
+    autoSaveStatus: 'none',
   };
   if (!options.silent) broadcastProgress('idle');
 }
 
-/** 收集当前页面已翻译的块（供 popup “保存整篇”使用）。 */
+/** 收集当前页面已翻译的块（整页翻译自动保存与 popup 调试使用）。 */
 function collectTranslatedPassage(): PagePassagePayload {
   const segments: PassageSegment[] = [];
   const elements = document.querySelectorAll('[data-snow-translated="1"]');
@@ -1162,6 +1065,25 @@ function collectTranslatedPassage(): PagePassagePayload {
     sourceUrl: location.href,
     segments,
   };
+}
+
+/** 整页翻译完成/停止后自动保存已翻译块（kind=article）；失败不弹错误，只更新状态。 */
+async function autoSavePageArticle(): Promise<void> {
+  const token = pageAutoSaveSeq;
+  const input = buildAutoArticlePassage(collectTranslatedPassage());
+  if (!input) return;
+
+  lastPageState = { ...lastPageState, autoSaveStatus: 'saving' };
+  broadcastProgress(lastPageState.state);
+  const result = await sendToBackground<SavePassageResult>({
+    type: 'savePassage',
+    ...input,
+  });
+  if (token !== pageAutoSaveSeq || lastPageState.state === 'idle') return;
+
+  const status: AutoSaveStatus = result.ok ? autoSaveStatusFromResult(result.data) : 'error';
+  lastPageState = { ...lastPageState, autoSaveStatus: status };
+  broadcastProgress(lastPageState.state);
 }
 
 // ---------------------------------------------------------------------------
@@ -1229,7 +1151,7 @@ function handleRuntimeMessage(
       void settingsReady.then(() => {
         const rect = getSelectionRect();
         const context = getContextForSelection();
-        void openTranslationCard(text, { rect, autoSave: false, context, sourceUrl: location.href });
+        void openTranslationCard(text, { rect, context, sourceUrl: location.href });
       });
       sendResponse(okResult<TranslateSelectionPayload>({ started: true }));
       return false;

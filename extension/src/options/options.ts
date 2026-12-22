@@ -53,7 +53,6 @@ const els = {
   provider: byId<HTMLSelectElement>('provider'),
   bilingualStyle: byId<HTMLSelectElement>('bilingual-style'),
   syncInterval: byId<HTMLInputElement>('sync-interval'),
-  autoSave: byId<HTMLInputElement>('auto-save'),
   selectionButton: byId<HTMLInputElement>('selection-button'),
   saveSettingsBtn: byId<HTMLButtonElement>('save-settings-btn'),
   resetSettingsBtn: byId<HTMLButtonElement>('reset-settings-btn'),
@@ -160,7 +159,6 @@ function fillForm(settings: Settings): void {
   els.provider.value = settings.provider;
   els.bilingualStyle.value = settings.bilingualStyle;
   els.syncInterval.value = String(settings.syncIntervalMin);
-  els.autoSave.checked = settings.autoSaveWord;
   els.selectionButton.checked = settings.selectionButton;
 }
 
@@ -331,7 +329,6 @@ function readForm(): { settings?: Partial<Settings>; error?: string } {
     provider: els.provider.value as ProviderSetting,
     bilingualStyle: els.bilingualStyle.value as BilingualStyle,
     syncIntervalMin: interval,
-    autoSaveWord: els.autoSave.checked,
     selectionButton: els.selectionButton.checked,
   };
   return { settings };

@@ -92,13 +92,6 @@
 
         <div class="toggles">
           <label class="toggle">
-            <input id="auto-save" type="checkbox" />
-            <span>
-              <strong>自动保存单个单词</strong>
-              <small>划词翻译单个英文单词时自动加入单词本</small>
-            </span>
-          </label>
-          <label class="toggle">
             <input id="selection-button" type="checkbox" />
             <span>
               <strong>划词后显示悬浮按钮</strong>
@@ -106,6 +99,9 @@
             </span>
           </label>
         </div>
+        <p class="hint">
+          划词翻译与整页翻译会自动保存为句子/文章；离线或未登录时先暂存本地队列，配置服务器并登录后自动同步。
+        </p>
 
         <div class="button-row">
           <button id="save-settings-btn" class="button button-primary" type="button">保存设置</button>
@@ -117,10 +113,10 @@
       <section class="panel" aria-labelledby="update-title">
         <div class="panel-head">
           <h2 id="update-title">版本与更新</h2>
-          <span id="update-pill" class="pill pill-muted">v0.2.0</span>
+          <span id="update-pill" class="pill pill-muted">v0.3.0</span>
         </div>
         <p class="about-text">
-          当前版本：<strong id="current-version">0.2.0</strong>；更新源：GitHub Releases（标签
+          当前版本：<strong id="current-version">0.3.0</strong>；更新源：GitHub Releases（标签
           <code>extension-v*</code>）。
         </p>
         <p id="update-info" class="about-text">点击“检查更新”查询最新版本。</p>
@@ -146,7 +142,7 @@
       <section class="panel" aria-labelledby="about-title">
         <h2 id="about-title">关于</h2>
         <p class="about-text">
-          雪英语扩展 <span id="version">0.2.0</span>。翻译请求直接发往所选翻译源（免费接口，无需 API Key）；
+          雪英语扩展 <span id="version">0.3.0</span>。翻译请求直接发往所选翻译源（免费接口，无需 API Key）；
           扩展仅保存你主动收藏的单词与上下文，不收集浏览历史，不上传页面内容。
         </p>
       </section>

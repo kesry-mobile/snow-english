@@ -19,13 +19,15 @@ export type FetchLike = (input: string, init?: RequestInit) => Promise<Response>
 
 export type PageTranslateState = 'idle' | 'translating' | 'translated' | 'stopped';
 
+/** 自动保存状态：卡片与整页翻译共用（v0.3.0）。 */
+export type AutoSaveStatus = 'none' | 'saving' | 'saved' | 'queued' | 'error';
+
 export interface Settings {
   /** 服务端根地址，例如 https://api.snow-english.example（不含 /api/v1）。 */
   serverUrl: string;
   targetLang: TargetLang;
   provider: ProviderSetting;
   bilingualStyle: BilingualStyle;
-  autoSaveWord: boolean;
   syncIntervalMin: number;
   selectionButton: boolean;
 }
@@ -205,6 +207,8 @@ export interface SavePassageInput {
   text?: string;
   translation?: string;
   collectWords?: boolean;
+  /** 自动保存（v0.3.0）：使用确定性 clientId，避免重复翻译重复入库。 */
+  auto?: boolean;
 }
 
 export interface PassageQueueItem {
@@ -269,6 +273,8 @@ export interface SavePassageResult {
   synced: boolean;
   loginRequired: boolean;
   dropped: number;
+  /** 是否已配置服务端（serverUrl 非空且不是默认占位地址）。 */
+  serverConfigured?: boolean;
   /** 本次保存的分析摘要（服务端返回；离线/未登录时为 null）。 */
   analysis: PassageSummary | null;
 }
@@ -353,6 +359,8 @@ export interface PageState {
   failed: number;
   style: BilingualStyle;
   translatedCount: number;
+  /** 整页翻译完成/停止后的自动保存状态（v0.3.0）。 */
+  autoSaveStatus?: AutoSaveStatus;
 }
 
 export interface PageProgress {
@@ -365,6 +373,7 @@ export interface PageProgress {
   failed: number;
   style?: BilingualStyle;
   translatedCount?: number;
+  autoSaveStatus?: AutoSaveStatus;
 }
 
 export interface TranslateSelectionPayload {
@@ -418,6 +427,7 @@ export type Message =
       text?: string;
       translation?: string;
       collectWords?: boolean;
+      auto?: boolean;
     }
   | { type: 'collectPassages'; tabId?: number }
   // background → content script
