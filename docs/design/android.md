@@ -1,0 +1,221 @@
+# Android 端设计（android/）
+
+## 1. 目标与约束
+
+- 原生 Kotlin + Jetpack Compose + Material 3，**不使用 WebView**。
+- 离线优先：内容与学习进度本地持久化，联网后自动同步。
+- 最低 Android 8.0（API 26），targetSdk 35。
+- 构建在 GitHub Actions 完成。
+
+## 2. 技术栈与版本（锁定）
+
+| 项 | 版本 |
+| --- | --- |
+| Gradle | 8.11.1（Wrapper） |
+| Android Gradle Plugin | 8.7.3 |
+| Kotlin | 2.0.21 |
+| KSP | 2.0.21-1.0.28 |
+| Compose Compiler | `org.jetbrains.kotlin.plugin.compose` 2.0.21 |
+| Compose BOM | 2024.12.01 |
+| compileSdk / targetSdk / minSdk | 35 / 35 / 26 |
+| JDK | 17 |
+| Room | 2.6.1 |
+| Retrofit | 2.11.0 + `converter-kotlinx-serialization` |
+| OkHttp | 4.12.0 |
+| kotlinx.serialization | 1.7.3 |
+| DataStore | 1.1.1 |
+| WorkManager | 2.10.0 |
+| Navigation Compose | 2.8.5 |
+| Lifecycle | 2.8.7 |
+| Activity Compose | 1.9.3 |
+| Core KTX | 1.15.0 |
+| JUnit | 4.13.2 |
+
+- 包名：`com.kesry.snowenglish`；应用名：`雪英语`。
+- 版本：`android/VERSION` → Gradle 读取为 `versionName`；`versionCode = major*10000 + minor*100 + patch`。
+- 默认服务器地址：`BuildConfig.API_BASE_URL`，由 Gradle 属性 `apiBaseUrl` 提供，默认 `https://api.snow-english.example`；用户可在设置页覆盖。
+
+## 3. 目录结构
+
+```
+android/
+├── VERSION
+├── settings.gradle.kts
+├── build.gradle.kts
+├── gradle.properties
+├── gradlew / gradlew.bat / gradle/wrapper/
+└── app/
+    ├── build.gradle.kts
+    ├── proguard-rules.pro
+    └── src/
+        ├── main/
+        │   ├── AndroidManifest.xml
+        │   ├── java/com/kesry/snowenglish/
+        │   │   ├── SnowApp.kt
+        │   │   ├── MainActivity.kt
+        │   │   ├── di/AppContainer.kt
+        │   │   ├── data/
+        │   │   │   ├── local/ (AppDatabase, WordEntity, GrammarEntity, PackEntity, ProgressEntity, WordbookEntity, PendingEntity, DAO)
+        │   │   │   ├── remote/ (ApiService, DTOs, AuthInterceptor, ApiClient)
+        │   │   │   ├── prefs/ (UserPrefs via DataStore)
+        │   │   │   └── repo/ (ContentRepository, AuthRepository, StudyRepository, WordbookRepository, StatsRepository)
+        │   │   ├── domain/
+        │   │   │   ├── model/ (Word, GrammarPoint, PackInfo, StudyProgress, WordbookItem, DailyStats)
+        │   │   │   └── srs/ (SrsScheduler, SrsState)
+        │   │   ├── sync/ (SyncWorker, SyncScheduler)
+        │   │   ├── ui/
+        │   │   │   ├── theme/
+        │   │   │   ├── nav/ (AppNav)
+        │   │   │   ├── components/
+        │   │   │   ├── login/  home/  packs/  study/  quiz/  grammar/  wordbook/  stats/  settings/
+        │   │   │   └── AppViewModel 等
+        │   │   └── util/ (TtsManager, DateUtils, Result)
+        │   └── res/ (values/strings.xml, themes, mipmap icons, xml/network_security_config.xml)
+        └── test/java/com/kesry/snowenglish/ (SrsSchedulerTest, SyncQueueTest, DateUtilsTest)
+```
+
+## 4. 页面与导航
+
+```
+Login (含服务器地址配置)  ──登录成功──▶  Main (底部导航)
+Main tabs:
+  首页 Home       ──▶ StudySession (单词学习/复习) ──▶ SessionResult
+                  ──▶ Quiz (选择题/拼写/听力)
+                  ──▶ GrammarList ──▶ GrammarDetail
+                  ──▶ Packs (词库下载/选择)
+  单词本 Wordbook  ──▶ WordDetail (可选)
+  统计 Stats
+  我的 Settings   ──▶ 服务器地址 / 每日目标 / TTS / 同步 / 关于
+```
+
+### 4.1 首页
+
+- 顶部：问候、日期、连续打卡天数。
+- 今日目标进度：`(learned+reviewed)/dailyGoal` 进度条。
+- 今日任务卡片：待复习数、待新学数。
+- 主按钮："开始复习"（有到期词时）/ "开始学习"。
+- 快捷入口：词库、语法、单词本、测验。
+
+### 4.2 学习会话
+
+- 队列：到期复习词（`dueAt <= now`）优先，其次新词（`state = new`），直到达到每日目标。
+- 卡片正面：单词、音标、发音按钮（TTS）、"显示释义"。
+- 卡片背面：词性、中文释义、例句（英/中）、短语。
+- 自评按钮：忘记 / 模糊 / 记得 → `SrsScheduler.review(state, rating, now)`。
+- 忘记的词在本轮末尾重新出现（最多 2 次）。
+- 每学一个词：更新 `word_progress`，写 `pending_progress`，累计当日统计。
+- 会话结束：显示新学/复习/正确/错误/用时；自动生成/更新当日打卡并加入 `pending_checkin`。
+
+### 4.3 测验
+
+- 题型：看词选义（4 选 1）、看义选词、拼写（输入）、听力（TTS 朗读选义）。
+- 题目从已学词/当日词中抽取；答错记录到统计。
+- 结果页显示正确率。
+
+### 4.4 语法
+
+- 列表按等级分组（小学/初中/高中/CET-4）。
+- 详情：标题、摘要、段落（heading + body）、例句（英/中）、提示。
+- 纯 Compose 文本渲染，不使用 WebView / HTML。
+
+### 4.5 单词本
+
+- 展示服务端同步来的单词（扩展采集），按状态过滤（新词/学习中/已掌握）。
+- 操作：标记已掌握、加入学习（写入 `word_progress` 为 `new`）。
+- 离线可查看缓存。
+
+### 4.6 统计
+
+- 连续打卡、最长连续、累计学习词数、已掌握数。
+- 近 7 天柱状图（Compose Canvas 绘制）。
+- 日历热力图（可选 P1）。
+
+### 4.7 设置
+
+- 服务器地址（保存后重启同步）、每日目标（5–500）、TTS 语速（0.5–1.5）。
+- 立即同步、退出登录、关于（版本号、构建信息）。
+
+## 5. SRS 调度（`SrsScheduler`）
+
+```kotlin
+enum class Rating { AGAIN, HARD, GOOD }
+enum class CardState { NEW, LEARNING, REVIEW, RELEARNING, MASTERED }
+
+data class SrsState(
+  val state: CardState = CardState.NEW,
+  val ease: Double = 2.5,
+  val intervalDays: Double = 0.0,
+  val repetitions: Int = 0,
+  val lapses: Int = 0,
+  val dueAt: Long = 0L,
+  val lastReviewedAt: Long = 0L,
+)
+```
+
+规则（`now` 为 UTC 毫秒）：
+
+| 评分 | 处理 |
+| --- | --- |
+| AGAIN | `lapses++`；`ease = max(1.3, ease - 0.2)`；`repetitions = 0`；`intervalDays = 0`；`state = LEARNING`（若原为 REVIEW/MASTERED 则 RELEARNING）；`dueAt = now + 10 分钟` |
+| HARD | `ease = max(1.3, ease - 0.15)`；`intervalDays = max(1.0, intervalDays * 1.2)`；`repetitions++`；`dueAt = now + intervalDays 天`；`state = LEARNING`（若 repetitions < 2）否则 REVIEW |
+| GOOD | 若 `repetitions == 0` → `intervalDays = 1`；若 `repetitions == 1` → `intervalDays = 3`；否则 `intervalDays = min(365, intervalDays * ease)`；`repetitions++`；`dueAt = now + intervalDays 天`；`state = REVIEW`（若原为 LEARNING 且 repetitions ≥ 2） |
+| 掌握 | 当 `state == REVIEW` 且 `intervalDays >= 21` 且 `repetitions >= 4` → `MASTERED` |
+
+- `dueAt` 计算使用 `intervalDays` 取整到天；LEARNING 状态用 10 分钟间隔。
+- 单元测试覆盖上述分支与边界（ease 下限、间隔上限、掌握判定）。
+
+## 6. 数据与同步
+
+### 6.1 Room 表（本地）
+
+- `packs(code PK, name, description, level, wordCount, version, updatedAt)`
+- `words(id PK, packCode, headword, phoneticUk, phoneticUs, partOfSpeech, definitionsJson, phrasesJson, tagsJson, difficulty, version, updatedAt)`
+- `grammar(id PK, level, title, summary, sectionsJson, examplesJson, tipsJson, updatedAt)`
+- `progress(wordId PK, state, ease, intervalDays, repetitions, lapses, dueAt, lastReviewedAt, updatedAt, dirty)`
+- `wordbook(id PK, clientId, word, translation, phonetic, context, sourceUrl, source, status, createdAt, updatedAt)`
+- `daily_stats(date PK, learned, reviewed, correct, wrong, durationSec, goalMet)`
+- `pending_sync(id PK autoincrement, type, payloadJson, createdAt, attempts)`
+- `meta(key PK, value)`（contentVersion、grammarVersion、lastSyncAt 等）
+
+### 6.2 同步策略
+
+- 登录后：`GET /content/manifest` → 版本变化则分页拉取 `/packs/{code}/words` 与 `/grammar`，写入 Room。
+- 上传：`SyncWorker` 读取 `pending_sync`：
+  - `progress` → 批量 `POST /progress/sync`（≤500）
+  - `checkin` → `POST /checkins`
+  - 成功后删除队列项；失败按指数退避重试（WorkManager `BackoffPolicy.EXPONENTIAL`，初始 30s）。
+- 拉取：`GET /wordbook` 增量更新本地单词本；`GET /stats/summary` 更新统计。
+- 触发：App 启动、手动"立即同步"、WorkManager 周期任务（每 6 小时，需网络）。
+- 冲突：以服务端 `updatedAt` 为准；本地 `dirty=true` 的进度优先上传。
+
+## 7. 网络与安全
+
+- `AuthInterceptor` 为请求附加 `Authorization: Bearer <token>`；401 时清 token 并回到登录页。
+- 服务器地址允许 `http://`（局域网/调试）与 `https://`；`network_security_config.xml` 允许明文（仅调试与自托管场景）。
+- token 存于 DataStore（私有目录）。
+
+## 8. 构建配置
+
+- `android/VERSION` 读取为版本号。
+- `android/gradle.properties`：`org.gradle.jvmargs=-Xmx2g -Dfile.encoding=UTF-8`、`android.useAndroidX=true`、`kotlin.code.style=official`。
+- `app/build.gradle.kts`：
+  - `buildConfigField("String", "API_BASE_URL", "\"${project.findProperty("apiBaseUrl") ?: "https://api.snow-english.example"}\"")`
+  - `buildFeatures { compose = true; buildConfig = true }`
+- 依赖仓库：`google()`、`mavenCentral()`。
+- 单元测试：`./gradlew testDebugUnitTest`；构建：`./gradlew assembleDebug`。
+
+## 9. CI（android.yml）
+
+1. 读取 `android/VERSION`，校验标签（`android-v*` 时）。
+2. `actions/setup-java@v4`（temurin 17）+ `gradle/actions/setup-gradle@v4`。
+3. `android-actions/setup-android@v3`（可选，确保 SDK 平台）。
+4. `./gradlew testDebugUnitTest assembleDebug --no-daemon`。
+5. 上传 `app/build/outputs/apk/debug/app-debug.apk`，重命名为 `snow-english-android-<version>-debug.apk`。
+6. 标签时创建 Release 并附加 APK。
+
+## 10. 验收自检
+
+- [ ] `grep -ri webview android/app/src` 无业务使用。
+- [ ] 单元测试覆盖 SRS。
+- [ ] 三端 API DTO 与 `docs/api.md` 字段一致。
+- [ ] 首次启动可配置服务器地址并登录。

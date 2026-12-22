@@ -1,1 +1,67 @@
-# snow-english
+# 雪英语 Snow English
+
+一套自托管的英语学习系统：**浏览器里查词 → 服务端沉淀 → 手机上背词**。
+
+| 组件 | 目录 | 技术 | 版本 |
+| --- | --- | --- | --- |
+| Android 学习端 | [`android/`](android/) | Kotlin · Jetpack Compose · Room · Retrofit（无 WebView） | `android/VERSION` |
+| 服务端 | [`server/`](server/) | Go · 纯静态二进制 · SQLite | `server/VERSION` |
+| 浏览器扩展 | [`extension/`](extension/) | Chrome Manifest V3 · TypeScript · esbuild | `extension/manifest.json` |
+| 文档 | [`docs/`](docs/) | Markdown · Mermaid | — |
+
+## 功能概览
+
+- **扩展**：划词翻译、右键翻译、整页双语对照翻译；翻译过的单词可一键加入单词本；离线时本地暂存，联网/登录后自动同步到服务端。翻译源免费（必应 / 有道 / MyMemory / Chrome 内置），多源自动回退。
+- **服务端**：账号（JWT）、词库与语法内容分发（小学 / 初中 / 高中 / CET-4 核心词 / 常用短语）、单词本、学习进度、每日打卡、统计；Docker 镜像推送 GHCR（可选 Docker Hub）。
+- **Android**：词库下载与离线学习、SRS 间隔重复、复习队列、测验（选择 / 拼写 / 听力）、语法学习、单词本、打卡与统计、自动同步。
+
+## 文档
+
+从 [docs/README.md](docs/README.md) 开始：需求文档、需求流程图、架构、API、数据模型、版本管理、CI/CD 与各端设计。
+
+## 快速开始
+
+### 服务端
+
+```bash
+# 使用镜像（推荐）
+docker run -d --name snow-server -p 8080:8080 \
+  -e SNOW_JWT_SECRET='change-me-to-a-long-random-string' \
+  -v /srv/snow-english/data:/data \
+  ghcr.io/kesry-mobile/snow-english-server:latest
+
+# 或本地构建（需要 Go 1.24+）
+cd server && CGO_ENABLED=0 go build -o snow-server ./cmd/server && ./snow-server
+```
+
+- 健康检查：`GET http://localhost:8080/healthz`
+- 默认监听 `:8080`，数据库 `/data/snow.db`；首次启动自动导入种子内容。
+
+### 浏览器扩展
+
+```bash
+cd extension
+npm install
+npm run build     # 产物在 extension/dist
+```
+
+Chrome 打开 `chrome://extensions` → 开启"开发者模式" → "加载已解压的扩展程序" → 选择 `extension/dist`。
+在扩展设置页填写服务器地址并登录/注册。
+
+### Android
+
+```bash
+cd android
+./gradlew assembleDebug
+# 产物：android/app/build/outputs/apk/debug/app-debug.apk
+```
+
+> 本仓库的编译、测试与发布全部由 GitHub Actions 完成，详见 [docs/ci-cd.md](docs/ci-cd.md)。
+
+## 版本与发布
+
+三个组件独立版本、独立标签：`server-v*`、`android-v*`、`extension-v*`。规则见 [docs/versioning.md](docs/versioning.md)。
+
+## 许可证
+
+[MIT](LICENSE) © 2026 kesry-mobile
