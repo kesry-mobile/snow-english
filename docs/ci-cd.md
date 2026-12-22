@@ -35,6 +35,8 @@ concurrency:
   - `DOCKERHUB_TOKEN`
   - 未配置时跳过 Docker Hub 步骤，不影响 GHCR 发布。
 - GHCR 使用内置 `GITHUB_TOKEN`，无需额外 Secret。
+- GHCR 镜像默认对公开仓库可匿名拉取；若 Packages 设置为私有，请在仓库的 Packages 页面将 `snow-english-server` 可见性改为 Public，或部署时先 `docker login ghcr.io`。
+- 验证镜像：`docker pull ghcr.io/kesry-mobile/snow-english-server:latest`；`main` 分支推送产出 `:edge` 与 `:sha-<short>`，标签 `server-vX.Y.Z` 产出 `:vX.Y.Z`、`:latest`、`:sha-<short>`。
 
 ## 4. 所需 Secrets / Variables
 

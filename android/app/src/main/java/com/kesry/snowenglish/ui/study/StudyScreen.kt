@@ -1,0 +1,412 @@
+package com.kesry.snowenglish.ui.study
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.VolumeUp
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ElevatedCard
+import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.kesry.snowenglish.data.repo.SessionMode
+import com.kesry.snowenglish.di.AppContainer
+import com.kesry.snowenglish.domain.model.Word
+import com.kesry.snowenglish.domain.srs.Rating
+import com.kesry.snowenglish.ui.LocalAppContainer
+import com.kesry.snowenglish.ui.components.ErrorBanner
+import com.kesry.snowenglish.ui.components.InfoCard
+import com.kesry.snowenglish.ui.components.LoadingBox
+import com.kesry.snowenglish.ui.components.MessageBox
+import com.kesry.snowenglish.ui.components.SnowTopBar
+import com.kesry.snowenglish.ui.components.StatTile
+import com.kesry.snowenglish.ui.containerViewModel
+import com.kesry.snowenglish.util.Formatters
+
+/** 学习/复习会话页（A-04、A-05）：单词卡片 + 自评驱动 SRS + 会话结果。 */
+@Composable
+fun StudySessionScreen(
+    mode: SessionMode,
+    onExit: () -> Unit,
+) {
+    val viewModel: StudyViewModel = containerViewModel { StudyViewModel(it) }
+    val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val container = LocalAppContainer.current
+
+    LaunchedEffect(mode) { viewModel.start(mode) }
+    BackHandler(onBack = onExit)
+
+    Scaffold(
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
+        topBar = {
+            SnowTopBar(
+                title = when (state.mode) {
+                    SessionMode.REVIEW -> "复习"
+                    SessionMode.NEW_ONLY -> "学习新词"
+                    SessionMode.AUTO -> "学习与复习"
+                },
+                onBack = onExit,
+                actions = {
+                    if (!state.loading && !state.empty && !state.finished && state.total > 0) {
+                        Text(
+                            text = "${state.done}/${state.total}",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(end = 16.dp),
+                        )
+                    }
+                },
+            )
+        },
+    ) { padding ->
+        when {
+            state.loading -> LoadingBox(modifier = Modifier.padding(padding))
+            state.empty -> MessageBox(
+                title = "没有需要学习的单词",
+                message = "今日目标已完成，或当前词库没有可学的新词。可以先去词库下载词库包，或稍后再来复习。",
+                actionLabel = "返回",
+                onAction = onExit,
+                modifier = Modifier.padding(padding),
+            )
+            state.finished -> SessionResult(
+                state = state,
+                onRestart = viewModel::restart,
+                onExit = onExit,
+                modifier = Modifier.padding(padding),
+            )
+            else -> StudyContent(
+                state = state,
+                container = container,
+                onReveal = viewModel::reveal,
+                onRate = viewModel::rate,
+                modifier = Modifier.padding(padding),
+            )
+        }
+    }
+}
+
+@Composable
+private fun StudyContent(
+    state: StudyViewModel.UiState,
+    container: AppContainer,
+    onReveal: () -> Unit,
+    onRate: (Rating) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val word = state.current ?: return
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+    ) {
+        LinearProgressIndicator(
+            progress = { if (state.total > 0) state.done.toFloat() / state.total.toFloat() else 0f },
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(6.dp),
+        )
+        Spacer(Modifier.height(8.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                text = "本轮进度 ${state.done}/${state.total}",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Spacer(Modifier.weight(1f))
+            Text(
+                text = "新学 ${state.learned} · 复习 ${state.reviewed}",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        Spacer(Modifier.height(12.dp))
+
+        ElevatedCard(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f),
+            shape = RoundedCornerShape(20.dp),
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .verticalScroll(rememberScrollState())
+                    .padding(20.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center,
+            ) {
+                Text(
+                    text = word.headword,
+                    style = MaterialTheme.typography.displaySmall,
+                    fontWeight = FontWeight.Bold,
+                    textAlign = TextAlign.Center,
+                )
+                if (word.phonetic.isNotBlank()) {
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        text = word.phonetic,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Spacer(Modifier.height(8.dp))
+                FilledTonalIconButton(onClick = { container.tts.speak(word.headword) }) {
+                    Icon(Icons.Default.VolumeUp, contentDescription = "朗读单词")
+                }
+
+                if (!state.showAnswer) {
+                    Spacer(Modifier.height(24.dp))
+                    Text(
+                        text = "先想一想它的意思，再点击下方按钮查看释义",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center,
+                    )
+                } else {
+                    Spacer(Modifier.height(16.dp))
+                    HorizontalDivider()
+                    Spacer(Modifier.height(12.dp))
+                    WordBack(word = word)
+                }
+            }
+        }
+        Spacer(Modifier.height(12.dp))
+
+        if (state.error != null) {
+            ErrorBanner(message = state.error)
+            Spacer(Modifier.height(8.dp))
+        }
+
+        if (!state.showAnswer) {
+            Button(
+                onClick = onReveal,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(52.dp),
+            ) { Text("显示释义", style = MaterialTheme.typography.titleMedium) }
+        } else {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                RatingButton(
+                    label = "忘记",
+                    caption = "10 分钟后重来",
+                    containerColor = MaterialTheme.colorScheme.error,
+                    contentColor = MaterialTheme.colorScheme.onError,
+                    enabled = !state.saving,
+                    modifier = Modifier.weight(1f),
+                    onClick = { onRate(Rating.AGAIN) },
+                )
+                RatingButton(
+                    label = "模糊",
+                    caption = "缩短间隔",
+                    containerColor = MaterialTheme.colorScheme.tertiary,
+                    contentColor = MaterialTheme.colorScheme.onTertiary,
+                    enabled = !state.saving,
+                    modifier = Modifier.weight(1f),
+                    onClick = { onRate(Rating.HARD) },
+                )
+                RatingButton(
+                    label = "记得",
+                    caption = "按记忆曲线",
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary,
+                    enabled = !state.saving,
+                    modifier = Modifier.weight(1f),
+                    onClick = { onRate(Rating.GOOD) },
+                )
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+    }
+}
+
+@Composable
+private fun WordBack(word: Word) {
+    Column(modifier = Modifier.fillMaxWidth()) {
+        word.definitions.forEach { def ->
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 4.dp),
+            ) {
+                Row(verticalAlignment = Alignment.Top) {
+                    if (def.pos.isNotBlank()) {
+                        Text(
+                            text = def.pos,
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                        Spacer(Modifier.width(6.dp))
+                    }
+                    Text(text = def.meaning, style = MaterialTheme.typography.bodyLarge)
+                }
+                if (def.example.isNotBlank()) {
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        text = def.example,
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontStyle = FontStyle.Italic,
+                    )
+                    if (def.exampleZh.isNotBlank()) {
+                        Text(
+                            text = def.exampleZh,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+        }
+        if (word.phrases.isNotEmpty()) {
+            Spacer(Modifier.height(8.dp))
+            Text(
+                text = "短语",
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            word.phrases.forEach { phrase ->
+                Text(
+                    text = "${phrase.phrase} — ${phrase.meaning}",
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 2.dp),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun RatingButton(
+    label: String,
+    caption: String,
+    containerColor: Color,
+    contentColor: Color,
+    enabled: Boolean,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    Button(
+        onClick = onClick,
+        enabled = enabled,
+        modifier = modifier.height(58.dp),
+        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp),
+        colors = ButtonDefaults.buttonColors(
+            containerColor = containerColor,
+            contentColor = contentColor,
+        ),
+    ) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(label, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+            Text(caption, style = MaterialTheme.typography.labelSmall)
+        }
+    }
+}
+
+@Composable
+private fun SessionResult(
+    state: StudyViewModel.UiState,
+    onRestart: () -> Unit,
+    onExit: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(24.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+    ) {
+        Icon(
+            imageVector = Icons.Default.CheckCircle,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.size(56.dp),
+        )
+        Spacer(Modifier.height(12.dp))
+        Text("本轮学习完成", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+        Spacer(Modifier.height(16.dp))
+        InfoCard {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceEvenly,
+            ) {
+                StatTile("新学", state.learned.toString())
+                StatTile("复习", state.reviewed.toString())
+                StatTile("正确", state.correct.toString())
+                StatTile("错误", state.wrong.toString())
+            }
+            Spacer(Modifier.height(12.dp))
+            Text(
+                text = "用时 ${Formatters.duration(state.durationSec)} · 正确率 ${Formatters.accuracy(state.correct, state.correct + state.wrong)}%",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.fillMaxWidth(),
+                textAlign = TextAlign.Center,
+            )
+        }
+        Spacer(Modifier.height(8.dp))
+        Text(
+            text = "今日打卡已更新，联网后会自动同步到服务器。",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center,
+        )
+        Spacer(Modifier.height(24.dp))
+        Button(
+            onClick = onRestart,
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(48.dp),
+        ) {
+            Icon(Icons.Default.Refresh, contentDescription = null)
+            Spacer(Modifier.width(8.dp))
+            Text("再来一轮")
+        }
+        Spacer(Modifier.height(8.dp))
+        OutlinedButton(
+            onClick = onExit,
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(48.dp),
+        ) { Text("返回") }
+    }
+}

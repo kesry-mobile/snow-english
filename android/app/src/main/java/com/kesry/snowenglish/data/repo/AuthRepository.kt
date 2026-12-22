@@ -1,0 +1,118 @@
+package com.kesry.snowenglish.data.repo
+
+import com.kesry.snowenglish.data.local.AppDatabase
+import com.kesry.snowenglish.data.prefs.UserPrefs
+import com.kesry.snowenglish.data.remote.ApiService
+import com.kesry.snowenglish.data.remote.LoginRequest
+import com.kesry.snowenglish.data.remote.RegisterRequest
+import com.kesry.snowenglish.data.remote.UpdateMeRequest
+import com.kesry.snowenglish.data.remote.UserDto
+import com.kesry.snowenglish.data.remote.apiCall
+import com.kesry.snowenglish.util.AppResult
+
+/** 账号与用户信息：登录、注册、/me、修改每日目标、退出登录。 */
+class AuthRepository(
+    private val api: ApiService,
+    private val prefs: UserPrefs,
+    private val db: AppDatabase,
+    private val meta: MetaStore,
+) {
+    suspend fun login(username: String, password: String): AppResult<UserDto> {
+        val result = apiCall { api.login(LoginRequest(username = username.trim(), password = password)) }
+        return when (result) {
+            is AppResult.Success -> {
+                val body = result.data
+                if (body.token.isBlank()) {
+                    AppResult.Failure("服务器返回的登录凭证为空")
+                } else {
+                    prefs.setAuth(body.token, body.user)
+                    AppResult.Success(body.user)
+                }
+            }
+            is AppResult.Failure -> result
+        }
+    }
+
+    suspend fun register(username: String, password: String, displayName: String): AppResult<UserDto> {
+        val result = apiCall {
+            api.register(
+                RegisterRequest(
+                    username = username.trim(),
+                    password = password,
+                    displayName = displayName.trim().ifBlank { null },
+                ),
+            )
+        }
+        return when (result) {
+            is AppResult.Success -> {
+                val body = result.data
+                if (body.token.isBlank()) {
+                    AppResult.Failure("服务器返回的登录凭证为空")
+                } else {
+                    prefs.setAuth(body.token, body.user)
+                    AppResult.Success(body.user)
+                }
+            }
+            is AppResult.Failure -> result
+        }
+    }
+
+    /** 获取当前用户信息并刷新本地显示名/每日目标。 */
+    suspend fun refreshMe(): AppResult<UserDto> {
+        pushPendingDailyGoal()
+        val result = apiCall { api.me() }
+        if (result is AppResult.Success) {
+            // 本地有尚未同步的每日目标时，不用服务端旧值覆盖
+            val hasPendingGoal = meta.get(MetaKeys.PENDING_DAILY_GOAL) != null
+            prefs.setProfile(result.data.displayName, if (hasPendingGoal) null else result.data.dailyGoal)
+        }
+        return result
+    }
+
+    /**
+     * 修改每日目标：先保存本地，再 PATCH /me。
+     * 离线/5xx 时记录到 meta，后续同步（refreshMe / SyncManager）会补传；4xx 返回失败。
+     */
+    suspend fun updateDailyGoal(goal: Int): AppResult<Unit> {
+        val clamped = goal.coerceIn(5, 500)
+        prefs.setDailyGoal(clamped)
+        val result = apiCall { api.updateMe(UpdateMeRequest(dailyGoal = clamped)) }
+        return when (result) {
+            is AppResult.Success -> {
+                prefs.setProfile(result.data.displayName, result.data.dailyGoal)
+                meta.remove(MetaKeys.PENDING_DAILY_GOAL)
+                AppResult.Success(Unit)
+            }
+            is AppResult.Failure -> {
+                if (result.retryable) {
+                    meta.putInt(MetaKeys.PENDING_DAILY_GOAL, clamped)
+                    AppResult.Success(Unit)
+                } else {
+                    result
+                }
+            }
+        }
+    }
+
+    private suspend fun pushPendingDailyGoal() {
+        val pending = meta.get(MetaKeys.PENDING_DAILY_GOAL)?.toIntOrNull() ?: return
+        val result = apiCall { api.updateMe(UpdateMeRequest(dailyGoal = pending)) }
+        if (result is AppResult.Success) {
+            meta.remove(MetaKeys.PENDING_DAILY_GOAL)
+        }
+    }
+
+    /** 退出登录：清除 token 与本地缓存数据（保留服务器地址、每日目标、TTS 语速等设置）。 */
+    suspend fun logout() {
+        prefs.clearAuth()
+        db.packDao().clear()
+        db.wordDao().clear()
+        db.grammarDao().clear()
+        db.progressDao().clear()
+        db.wordbookDao().clear()
+        db.dailyStatsDao().clear()
+        db.pendingDao().clear()
+        db.metaDao().clear()
+        prefs.setCurrentPack("")
+    }
+}

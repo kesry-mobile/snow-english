@@ -62,7 +62,8 @@ captures/
 # Go 服务端 (server/)
 # ──────────────────────────────────────────────────────────────
 **/bin/
-**/data/
+/server/data/
+/data/
 *.db
 *.db-shm
 *.db-wal

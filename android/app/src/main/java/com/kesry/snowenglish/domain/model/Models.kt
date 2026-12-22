@@ -1,0 +1,146 @@
+package com.kesry.snowenglish.domain.model
+
+import com.kesry.snowenglish.domain.srs.CardState
+import com.kesry.snowenglish.domain.srs.SrsState
+
+data class Definition(
+    val pos: String = "",
+    val meaning: String = "",
+    val example: String = "",
+    val exampleZh: String = "",
+)
+
+data class Phrase(
+    val phrase: String = "",
+    val meaning: String = "",
+)
+
+data class Word(
+    val id: Long,
+    val packCode: String,
+    val headword: String,
+    val phoneticUk: String = "",
+    val phoneticUs: String = "",
+    val partOfSpeech: String = "",
+    val definitions: List<Definition> = emptyList(),
+    val phrases: List<Phrase> = emptyList(),
+    val tags: List<String> = emptyList(),
+    val difficulty: Int = 0,
+    val audioUrl: String = "",
+    val version: String = "",
+    val updatedAt: Long = 0L,
+) {
+    val phonetic: String get() = phoneticUk.ifBlank { phoneticUs }
+
+    /** 全部中文释义拼接，用于选项与列表展示。 */
+    val meaning: String get() = definitions.map { it.meaning.trim() }.filter { it.isNotEmpty() }.joinToString("；")
+
+    val primaryDefinition: Definition?
+        get() = definitions.firstOrNull { it.example.isNotBlank() } ?: definitions.firstOrNull()
+}
+
+data class PackInfo(
+    val code: String,
+    val name: String,
+    val description: String,
+    val level: String,
+    val wordCount: Int,
+    val version: String,
+    val updatedAt: Long,
+    val downloadedVersion: String = "",
+    val downloadedAt: Long = 0L,
+    val downloadedCount: Int = 0,
+) {
+    val isDownloaded: Boolean get() = downloadedVersion.isNotBlank()
+    val hasUpdate: Boolean get() = isDownloaded && version.isNotBlank() && downloadedVersion != version
+}
+
+data class GrammarSection(val heading: String = "", val body: String = "")
+
+data class GrammarExample(val en: String = "", val zh: String = "")
+
+data class GrammarPoint(
+    val id: Long,
+    val level: String,
+    val title: String,
+    val summary: String,
+    val sections: List<GrammarSection> = emptyList(),
+    val examples: List<GrammarExample> = emptyList(),
+    val tips: List<String> = emptyList(),
+    val updatedAt: Long = 0L,
+    val detailLoaded: Boolean = false,
+)
+
+data class StudyProgress(
+    val wordId: Long,
+    val state: CardState,
+    val ease: Double,
+    val intervalDays: Double,
+    val repetitions: Int,
+    val lapses: Int,
+    val dueAt: Long,
+    val lastReviewedAt: Long,
+    val updatedAt: Long,
+    val dirty: Boolean,
+) {
+    fun toSrsState(): SrsState = SrsState(
+        state = state,
+        ease = ease,
+        intervalDays = intervalDays,
+        repetitions = repetitions,
+        lapses = lapses,
+        dueAt = dueAt,
+        lastReviewedAt = lastReviewedAt,
+    )
+
+    val isDue: Boolean get() = state != CardState.NEW && dueAt <= System.currentTimeMillis()
+}
+
+data class WordbookItem(
+    val id: Long,
+    val clientId: String,
+    val word: String,
+    val translation: String,
+    val phonetic: String,
+    val context: String,
+    val sourceUrl: String,
+    val source: String,
+    val status: String,
+    val createdAt: Long,
+    val updatedAt: Long,
+)
+
+data class DailyStats(
+    val date: String,
+    val learned: Int = 0,
+    val reviewed: Int = 0,
+    val correct: Int = 0,
+    val wrong: Int = 0,
+    val durationSec: Int = 0,
+    val goalMet: Boolean = false,
+) {
+    val total: Int get() = learned + reviewed
+
+    companion object {
+        fun empty(date: String): DailyStats = DailyStats(date = date)
+    }
+}
+
+data class StatsDashboard(
+    val streak: Int = 0,
+    val longestStreak: Int = 0,
+    val totalLearned: Int = 0,
+    val masteredCount: Int = 0,
+    val today: DailyStats = DailyStats.empty(""),
+    val last7Days: List<DailyStats> = emptyList(),
+)
+
+data class UserInfo(
+    val id: Long = 0,
+    val username: String = "",
+    val displayName: String = "",
+    val dailyGoal: Int = 20,
+    val streak: Int = 0,
+    val totalLearned: Int = 0,
+    val dueToday: Int = 0,
+)

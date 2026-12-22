@@ -1,0 +1,68 @@
+package com.kesry.snowenglish.data.remote
+
+import retrofit2.http.Body
+import retrofit2.http.GET
+import retrofit2.http.PATCH
+import retrofit2.http.POST
+import retrofit2.http.Path
+import retrofit2.http.Query
+
+/**
+ * 雪英语服务端接口（相对路径，由 BaseUrlInterceptor 拼接到用户配置的 <server>/api/v1）。
+ * 字段定义见 docs/api.md。
+ */
+interface ApiService {
+    @POST("auth/register")
+    suspend fun register(@Body body: RegisterRequest): AuthResponse
+
+    @POST("auth/login")
+    suspend fun login(@Body body: LoginRequest): AuthResponse
+
+    @GET("me")
+    suspend fun me(): UserDto
+
+    @PATCH("me")
+    suspend fun updateMe(@Body body: UpdateMeRequest): UserDto
+
+    @GET("content/manifest")
+    suspend fun manifest(): ManifestResponse
+
+    @GET("packs/{code}/words")
+    suspend fun packWords(
+        @Path("code") code: String,
+        @Query("since") since: String? = null,
+        @Query("cursor") cursor: String? = null,
+        @Query("limit") limit: Int = 500,
+    ): WordsResponse
+
+    @GET("grammar")
+    suspend fun grammarList(
+        @Query("level") level: String? = null,
+        @Query("since") since: String? = null,
+        @Query("cursor") cursor: String? = null,
+        @Query("limit") limit: Int = 200,
+    ): GrammarListResponse
+
+    @GET("grammar/{id}")
+    suspend fun grammarDetail(@Path("id") id: Long): GrammarDetailDto
+
+    @GET("wordbook")
+    suspend fun wordbook(
+        @Query("status") status: String? = null,
+        @Query("since") since: String? = null,
+        @Query("cursor") cursor: String? = null,
+        @Query("limit") limit: Int = 200,
+    ): WordbookListResponse
+
+    @PATCH("wordbook/{id}")
+    suspend fun updateWordbook(@Path("id") id: Long, @Body body: UpdateWordbookRequest): WordbookDto
+
+    @POST("progress/sync")
+    suspend fun syncProgress(@Body body: ProgressSyncRequest): ProgressSyncResponse
+
+    @POST("checkins")
+    suspend fun checkin(@Body body: CheckinRequest): CheckinResponse
+
+    @GET("stats/summary")
+    suspend fun statsSummary(): StatsSummaryDto
+}
