@@ -335,6 +335,9 @@ func TestPriorityFiltersMasteredSnoozedAndDue(t *testing.T) {
 	if words[0].Translation != "放弃" {
 		t.Fatalf("abandon translation = %q", words[0].Translation)
 	}
+	if words[0].WordID == nil || *words[0].WordID != abandonID {
+		t.Fatalf("abandon wordId = %v, want %d", words[0].WordID, abandonID)
+	}
 
 	// Moving plan's snooze into the past brings plan back (2 occurrences).
 	pastSnooze := "2026-12-21T00:00:00Z"
@@ -347,6 +350,9 @@ func TestPriorityFiltersMasteredSnoozedAndDue(t *testing.T) {
 	}
 	if len(words) != 4 || words[0].Word != "abandon" || words[1].Word != "plan" || words[2].Word != "yesterday" || words[3].Word != "ship" {
 		t.Fatalf("words after plan snooze expiry = %+v", words)
+	}
+	if words[1].WordID == nil || *words[1].WordID != planID {
+		t.Fatalf("plan wordId = %v, want %d", words[1].WordID, planID)
 	}
 
 	// A future progress snooze hides ship even though its due date is past.
