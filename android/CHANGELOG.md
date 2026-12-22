@@ -3,6 +3,22 @@
 All notable changes to the Snow English Android app are documented here.
 Format based on [Keep a Changelog](https://keepachangelog.com/); versioning follows [SemVer](https://semver.org/).
 
+## [0.3.0] - 2026-12-22
+
+### Added
+
+- Priority push (v0.3.0): study sessions call `GET /api/v1/priority?limit=20` and build the queue as due reviews → priority words (high occurrence count; mastered, snoozed and not-yet-due review words are filtered server-side) → new words. Priority words map to a local library word when available, otherwise to a local wordbook card with a negative id.
+- Home: new "High-frequency sentences" card showing the top 3 `priority.sentences` (English text, Chinese translation, occurrence count); collapsible.
+- "More examples" on the study card now shows the occurrence count ("出现 N 次"); examples are ordered by occurrence count (server-side ordering is preserved in the cache).
+- "Remembered" action (30-day snooze) on the study card and on wordbook entries: progress becomes `review` with `dueAt`/`snoozedUntil` = now + 30 days (pending progress sync), the wordbook entry becomes `learning` with `snoozedUntil` (pending PATCH), the card is removed from the current session and a "已记住，30 天内不再推送" notice is shown.
+- Room: `progress` and `wordbook` gain a `snoozedUntil` column, `sentence_examples` gains `occurrences`; database version 3 with a non-destructive 2 → 3 migration (ALTER TABLE only).
+- Progress sync and wordbook PATCH payloads carry optional `snoozedUntil`; wordbook entries parse `frequency` and `snoozedUntil`.
+- Unit tests for the priority feed DTO/cache, queue ordering, snooze policy, pending payloads and migration SQL.
+
+### Changed
+
+- Version bumped to 0.3.0 (versionCode 300).
+
 ## [0.2.0] - 2026-12-22
 
 ### Added

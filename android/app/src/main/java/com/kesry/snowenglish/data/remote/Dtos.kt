@@ -169,6 +169,10 @@ data class WordbookDto(
     val status: String = "new",
     val createdAt: String = "",
     val updatedAt: String = "",
+    /** v0.3.0：该词出现的句子数（服务端统计，仅展示用）。 */
+    val frequency: Int = 0,
+    /** v0.3.0：已记住后的静默截止时间（RFC3339 或 null）。 */
+    val snoozedUntil: String? = null,
 )
 
 @Serializable
@@ -178,7 +182,11 @@ data class WordbookListResponse(
 )
 
 @Serializable
-data class UpdateWordbookRequest(val status: String)
+data class UpdateWordbookRequest(
+    val status: String,
+    /** v0.3.0：RFC3339；为 null 时不发送该字段（Json explicitNulls=false）。 */
+    val snoozedUntil: String? = null,
+)
 
 // ── 学习进度 ────────────────────────────────────────────────────────────
 
@@ -192,6 +200,8 @@ data class ProgressSyncItem(
     val repetitions: Int,
     val lapses: Int,
     val lastReviewedAt: String,
+    /** v0.3.0：已记住后的静默截止时间（RFC3339）；未 snooze 时为 null（不发送）。 */
+    val snoozedUntil: String? = null,
 )
 
 @Serializable
@@ -271,10 +281,44 @@ data class SentenceExampleDto(
     val translation: String = "",
     val grammar: List<ExampleGrammarDto> = emptyList(),
     val sourceUrl: String = "",
+    /** v0.3.0：该句重复出现次数（服务端按次数降序返回）。 */
+    val occurrences: Int = 0,
     val createdAt: String = "",
 )
 
 @Serializable
 data class ExamplesResponse(
     val items: List<SentenceExampleDto> = emptyList(),
+)
+
+// ── 优先推送（v0.3.0，GET /priority） ──────────────────────────────────
+
+@Serializable
+data class PriorityWordDto(
+    val word: String = "",
+    /** 词库 words 中 headword 匹配的最小 id（无则 null）。 */
+    val wordId: Long? = null,
+    /** 用户单词本条目 id（无则 null）。 */
+    val wordbookId: Long? = null,
+    val translation: String = "",
+    val phonetic: String = "",
+    val partOfSpeech: String = "",
+    val occurrences: Int = 0,
+    val sentenceCount: Int = 0,
+    val lastSeenAt: String = "",
+)
+
+@Serializable
+data class PrioritySentenceDto(
+    val text: String = "",
+    val translation: String = "",
+    val occurrences: Int = 0,
+    val grammar: List<ExampleGrammarDto> = emptyList(),
+    val lastSeenAt: String = "",
+)
+
+@Serializable
+data class PriorityResponse(
+    val words: List<PriorityWordDto> = emptyList(),
+    val sentences: List<PrioritySentenceDto> = emptyList(),
 )

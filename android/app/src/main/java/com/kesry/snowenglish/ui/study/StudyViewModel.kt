@@ -5,6 +5,7 @@ import androidx.lifecycle.viewModelScope
 import com.kesry.snowenglish.data.repo.ExampleMerge
 import com.kesry.snowenglish.data.repo.SessionMode
 import com.kesry.snowenglish.di.AppContainer
+import com.kesry.snowenglish.domain.model.PriorityFeed
 import com.kesry.snowenglish.domain.model.SentenceExample
 import com.kesry.snowenglish.domain.model.Word
 import com.kesry.snowenglish.domain.srs.Rating
@@ -17,10 +18,11 @@ import kotlinx.coroutines.launch
 
 /**
  * 学习/复习会话：
- * - 队列：到期复习词优先，其次新词（受每日目标限制）；
+ * - 队列（v0.3.0）：到期复习词 → 优先词（GET /priority 重复次数高）→ 新词（受每日目标限制）；
  * - 自评 忘记/模糊/记得 → SrsScheduler；忘记的词本轮末尾重学（每个词最多 2 次）；
  * - 每个词首次自评计入 learned/reviewed，每次自评计入正确/错误；
  * - 会话结束写入当日时长并生成打卡待同步项。
+ * - “已记住”：30 天内不再推送（progress/单词本写 snooze + pending），并从本轮移除该词；
  * - “更多例句”：卡片出现时先展示本地缓存，再向 GET /examples 拉取（最多 3 条）并刷新缓存；
  *   离线/失败时保留缓存内容。
  */
@@ -43,6 +45,9 @@ class StudyViewModel(private val container: AppContainer) : ViewModel() {
         val error: String? = null,
         val examples: List<SentenceExample> = emptyList(),
         val examplesLoading: Boolean = false,
+        val remembering: Boolean = false,
+        /** 一次性提示（例如“已记住，30 天内不再推送”），由界面以 Snackbar 展示后清空。 */
+        val message: String? = null,
     )
 
     private val _uiState = MutableStateFlow(UiState())
@@ -60,7 +65,16 @@ class StudyViewModel(private val container: AppContainer) : ViewModel() {
         started = true
         _uiState.update { it.copy(mode = mode) }
         viewModelScope.launch {
-            val words = runCatching { container.studyRepository.buildSession(mode) }.getOrElse { emptyList() }
+            // v0.3.0：自动模式先取优先词（网络优先、失败回退缓存），再生成 到期复习 → 优先词 → 新词 队列
+            val priorityWords = if (mode == SessionMode.AUTO) {
+                runCatching { container.priorityRepository.load() }
+                    .getOrDefault(PriorityFeed.EMPTY)
+                    .words
+            } else {
+                emptyList()
+            }
+            val words = runCatching { container.studyRepository.buildSession(mode, priorityWords) }
+                .getOrElse { emptyList() }
             queue.clear()
             queue.addAll(words)
             relearnCounts.clear()
@@ -85,6 +99,8 @@ class StudyViewModel(private val container: AppContainer) : ViewModel() {
                     error = null,
                     examples = emptyList(),
                     examplesLoading = false,
+                    remembering = false,
+                    message = null,
                 )
             }
             if (first != null) {
@@ -103,7 +119,7 @@ class StudyViewModel(private val container: AppContainer) : ViewModel() {
     fun rate(rating: Rating) {
         val state = _uiState.value
         val word = state.current ?: return
-        if (!state.showAnswer || state.saving) return
+        if (!state.showAnswer || state.saving || state.remembering) return
         _uiState.update { it.copy(saving = true, error = null) }
         viewModelScope.launch {
             val now = System.currentTimeMillis()
@@ -209,7 +225,68 @@ class StudyViewModel(private val container: AppContainer) : ViewModel() {
         start(mode)
     }
 
+    /**
+     * 已记住（v0.3.0）：30 天内不再推送该词。
+     * 写入本地进度/单词本与待同步队列后，从当前会话移除该词并跳到下一张；
+     * 不改变本轮 learned/reviewed/correct/wrong 统计。提示“已记住，30 天内不再推送”。
+     */
+    fun remember() {
+        val state = _uiState.value
+        val word = state.current ?: return
+        if (state.saving || state.remembering) return
+        _uiState.update { it.copy(remembering = true, error = null) }
+        viewModelScope.launch {
+            val now = System.currentTimeMillis()
+            val outcome = runCatching { container.studyRepository.markRemembered(word, now) }.getOrNull()
+            if (outcome == null) {
+                _uiState.update { it.copy(remembering = false, error = "保存“已记住”失败，请重试") }
+                return@launch
+            }
+            examplesJob?.cancel()
+            // 移除该词在本轮队列中的所有待学项（含“忘记”后重学排队的项）
+            queue.removeAll { it.id == word.id }
+            relearnCounts.remove(word.id)
+            val next = queue.removeFirstOrNull()
+            val total = (state.total - 1).coerceAtLeast(state.done)
+            if (next == null) {
+                val duration = ((now - sessionStart) / 1000L).toInt().coerceAtLeast(0)
+                runCatching { container.studyRepository.finishSession(duration) }
+                _uiState.update {
+                    it.copy(
+                        remembering = false,
+                        showAnswer = false,
+                        current = null,
+                        finished = true,
+                        total = total,
+                        durationSec = duration,
+                        examples = emptyList(),
+                        examplesLoading = false,
+                        message = REMEMBER_MESSAGE,
+                    )
+                }
+            } else {
+                _uiState.update {
+                    it.copy(
+                        remembering = false,
+                        showAnswer = false,
+                        current = next,
+                        total = total,
+                        examples = emptyList(),
+                        examplesLoading = false,
+                        message = REMEMBER_MESSAGE,
+                    )
+                }
+                loadExamples(next)
+            }
+        }
+    }
+
+    fun clearMessage() {
+        _uiState.update { it.copy(message = null) }
+    }
+
     companion object {
         const val MAX_RELEARN = 2
+        const val REMEMBER_MESSAGE = "已记住，30 天内不再推送"
     }
 }

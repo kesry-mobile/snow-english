@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.kesry.snowenglish.di.AppContainer
 import com.kesry.snowenglish.domain.model.WordbookItem
+import com.kesry.snowenglish.domain.srs.SnoozePolicy
 import com.kesry.snowenglish.util.AppResult
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -106,6 +107,34 @@ class WordbookViewModel(private val container: AppContainer) : ViewModel() {
         }
     }
 
+    /**
+     * 已记住（v0.3.0）：30 天内不再推送该词。
+     * - 单词本：status=learning、snoozedUntil=now+30 天（本地 + PATCH，失败入待同步队列）；
+     * - 若已有对应学习词（词库同名或单词本负 id 卡片）则一并 snooze 其进度。
+     */
+    fun markRemembered(item: WordbookItem) {
+        if (_uiState.value.busyId != null) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(busyId = item.id, message = null, error = null) }
+            val snoozeUntil = SnoozePolicy.snoozeUntil(System.currentTimeMillis())
+            val progressOk = runCatching {
+                container.studyRepository.snoozeProgressForWordbook(item, snoozeUntil)
+            }.isSuccess
+            if (!progressOk) {
+                _uiState.update { it.copy(busyId = null, error = "保存“已记住”失败，请重试") }
+                return@launch
+            }
+            when (val result = container.wordbookRepository.setStatus(item.id, STATUS_LEARNING, snoozedUntil = snoozeUntil)) {
+                is AppResult.Success -> _uiState.update {
+                    it.copy(busyId = null, message = REMEMBER_MESSAGE)
+                }
+                is AppResult.Failure -> _uiState.update {
+                    it.copy(busyId = null, error = result.message)
+                }
+            }
+        }
+    }
+
     fun clearNotice() = _uiState.update { it.copy(message = null, error = null) }
 
     companion object {
@@ -115,5 +144,6 @@ class WordbookViewModel(private val container: AppContainer) : ViewModel() {
         const val FILTER_MASTERED = "mastered"
         const val STATUS_LEARNING = "learning"
         const val STATUS_MASTERED = "mastered"
+        const val REMEMBER_MESSAGE = "已记住，30 天内不再推送"
     }
 }

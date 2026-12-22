@@ -86,12 +86,12 @@ interface WordDao {
     )
     suspend fun countNewWords(packCode: String): Int
 
-    /** 所有已到期的复习词（不含 new），按到期时间升序。 */
+    /** 所有已到期的复习词（不含 new，且不在“已记住”静默期内），按到期时间升序。 */
     @Query(
         """
         SELECT w.* FROM words w
         INNER JOIN progress p ON p.wordId = w.id
-        WHERE p.state != 'new' AND p.dueAt <= :now
+        WHERE p.state != 'new' AND p.dueAt <= :now AND p.snoozedUntil <= :now
         ORDER BY p.dueAt ASC, w.id ASC
         LIMIT :limit
         """,
@@ -179,6 +179,9 @@ interface WordbookDao {
     @Query("SELECT * FROM wordbook WHERE id = :id")
     suspend fun get(id: Long): WordbookEntity?
 
+    @Query("SELECT * FROM wordbook WHERE LOWER(word) = LOWER(:word) ORDER BY id ASC LIMIT 1")
+    suspend fun findByWord(word: String): WordbookEntity?
+
     @Upsert
     suspend fun upsertAll(items: List<WordbookEntity>)
 
@@ -187,6 +190,10 @@ interface WordbookDao {
 
     @Query("UPDATE wordbook SET status = :status, updatedAt = :updatedAt WHERE id = :id")
     suspend fun updateStatus(id: Long, status: String, updatedAt: Long)
+
+    /** “已记住”：同时更新状态与静默截止时间。 */
+    @Query("UPDATE wordbook SET status = :status, snoozedUntil = :snoozedUntil, updatedAt = :updatedAt WHERE id = :id")
+    suspend fun updateStatusAndSnooze(id: Long, status: String, snoozedUntil: Long, updatedAt: Long)
 
     @Query("DELETE FROM wordbook")
     suspend fun clear()
@@ -259,7 +266,7 @@ interface SentenceExampleDao {
         """
         SELECT * FROM sentence_examples
         WHERE word = :word
-        ORDER BY createdAt DESC, sentenceId DESC
+        ORDER BY occurrences DESC, createdAt DESC, sentenceId DESC
         LIMIT :limit
         """,
     )
@@ -269,7 +276,7 @@ interface SentenceExampleDao {
         """
         SELECT * FROM sentence_examples
         WHERE word = :word
-        ORDER BY createdAt DESC, sentenceId DESC
+        ORDER BY occurrences DESC, createdAt DESC, sentenceId DESC
         LIMIT :limit
         """,
     )

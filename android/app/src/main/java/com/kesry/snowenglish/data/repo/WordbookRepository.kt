@@ -47,15 +47,33 @@ class WordbookRepository(
     /**
      * 修改单词本状态：先更新本地（乐观），再 PATCH 服务端。
      * 网络错误/5xx 时写入待同步队列并返回成功（联网后由 SyncWorker 补传）；4xx 返回失败。
+     * v0.3.0：传入 snoozedUntil（“已记住”30 天静默）时一并写入本地与 PATCH 请求。
      */
-    suspend fun setStatus(id: Long, status: String, now: Long = System.currentTimeMillis()): AppResult<Unit> {
-        db.wordbookDao().updateStatus(id, status, now)
-        val result = apiCall { api.updateWordbook(id, UpdateWordbookRequest(status)) }
+    suspend fun setStatus(
+        id: Long,
+        status: String,
+        snoozedUntil: Long? = null,
+        now: Long = System.currentTimeMillis(),
+    ): AppResult<Unit> {
+        if (snoozedUntil != null) {
+            db.wordbookDao().updateStatusAndSnooze(id, status, snoozedUntil, now)
+        } else {
+            db.wordbookDao().updateStatus(id, status, now)
+        }
+        val snoozeRfc = snoozedUntil?.let { DateUtils.formatRfc3339(it) }
+        val result = apiCall {
+            api.updateWordbook(id, UpdateWordbookRequest(status = status, snoozedUntil = snoozeRfc))
+        }
         return when (result) {
             is AppResult.Success -> {
                 val remote = result.data
                 val updatedAt = DateUtils.parseRfc3339(remote.updatedAt).takeIf { it > 0 } ?: now
-                db.wordbookDao().updateStatus(id, remote.status.ifBlank { status }, updatedAt)
+                if (snoozedUntil != null) {
+                    val remoteSnooze = DateUtils.parseRfc3339(remote.snoozedUntil).takeIf { it > 0 } ?: snoozedUntil
+                    db.wordbookDao().updateStatusAndSnooze(id, remote.status.ifBlank { status }, remoteSnooze, updatedAt)
+                } else {
+                    db.wordbookDao().updateStatus(id, remote.status.ifBlank { status }, updatedAt)
+                }
                 removePending(id)
                 AppResult.Success(Unit)
             }
@@ -65,7 +83,7 @@ class WordbookRepository(
                     db.pendingDao().insert(
                         PendingEntity(
                             type = PendingType.WORDBOOK,
-                            payloadJson = SyncPlanner.wordbookPayload(id, status),
+                            payloadJson = SyncPlanner.wordbookPayload(id, status, snoozeRfc),
                             createdAt = now,
                         ),
                     )

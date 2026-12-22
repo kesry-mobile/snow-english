@@ -84,6 +84,8 @@ class SyncManager(
                     repetitions = p.repetitions,
                     lapses = p.lapses,
                     lastReviewedAt = DateUtils.formatRfc3339(p.lastReviewedAt),
+                    // v0.3.0：已记住的词带 snoozedUntil；未 snooze 时为 null（不发送该字段）
+                    snoozedUntil = p.snoozedUntil.takeIf { it > 0L }?.let { DateUtils.formatRfc3339(it) },
                 )
             }
             val result = apiCall { api.syncProgress(ProgressSyncRequest(items)) }
@@ -141,11 +143,28 @@ class SyncManager(
                 db.pendingDao().deleteByIds(listOf(row.id))
                 continue
             }
-            val result = apiCall { api.updateWordbook(payload.id, UpdateWordbookRequest(payload.status)) }
+            val result = apiCall {
+                api.updateWordbook(
+                    payload.id,
+                    UpdateWordbookRequest(status = payload.status, snoozedUntil = payload.snoozedUntil),
+                )
+            }
             if (result is AppResult.Failure) return result
             val updatedBook = (result as AppResult.Success).data
             val updatedAt = DateUtils.parseRfc3339(updatedBook.updatedAt).takeIf { it > 0 } ?: System.currentTimeMillis()
-            db.wordbookDao().updateStatus(payload.id, updatedBook.status.ifBlank { payload.status }, updatedAt)
+            if (payload.snoozedUntil != null) {
+                // “已记住”待同步项：保留服务端返回的 snoozedUntil（缺失时回退请求值）
+                val remoteSnooze = DateUtils.parseRfc3339(updatedBook.snoozedUntil).takeIf { it > 0 }
+                    ?: DateUtils.parseRfc3339(payload.snoozedUntil)
+                db.wordbookDao().updateStatusAndSnooze(
+                    payload.id,
+                    updatedBook.status.ifBlank { payload.status },
+                    remoteSnooze,
+                    updatedAt,
+                )
+            } else {
+                db.wordbookDao().updateStatus(payload.id, updatedBook.status.ifBlank { payload.status }, updatedAt)
+            }
             db.pendingDao().deleteByIds(listOf(row.id))
             report = report.copy(uploadedWordbook = report.uploadedWordbook + 1)
         }

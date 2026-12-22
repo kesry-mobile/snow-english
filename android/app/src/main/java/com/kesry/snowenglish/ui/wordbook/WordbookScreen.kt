@@ -47,6 +47,9 @@ import com.kesry.snowenglish.ui.components.MessageBox
 import com.kesry.snowenglish.ui.components.SnowTopBar
 import com.kesry.snowenglish.ui.components.statusLabel
 import com.kesry.snowenglish.ui.containerViewModel
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 
 private fun sourceLabel(source: String): String = when (source.trim().lowercase()) {
     "extension" -> "浏览器扩展"
@@ -54,6 +57,10 @@ private fun sourceLabel(source: String): String = when (source.trim().lowercase(
     "" -> "未知来源"
     else -> source
 }
+
+/** 已记住静默截止时间的展示文本（M月d日）。 */
+private fun formatSnoozeDate(epochMs: Long): String =
+    Instant.ofEpochMilli(epochMs).atZone(ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern("M月d日"))
 
 /** 单词本页：服务端同步来的单词（来源、上下文），可标记掌握或加入学习。 */
 @Composable
@@ -143,6 +150,7 @@ fun WordbookScreen() {
                             busy = state.busyId == item.id,
                             onMarkMastered = { viewModel.markMastered(item) },
                             onAddToLearning = { viewModel.addToLearning(item) },
+                            onRemember = { viewModel.markRemembered(item) },
                         )
                     }
                 }
@@ -157,6 +165,7 @@ private fun WordbookCard(
     busy: Boolean,
     onMarkMastered: () -> Unit,
     onAddToLearning: () -> Unit,
+    onRemember: () -> Unit,
 ) {
     ElevatedCard(
         modifier = Modifier.fillMaxWidth(),
@@ -224,6 +233,16 @@ private fun WordbookCard(
                 overflow = TextOverflow.Ellipsis,
             )
             Spacer(Modifier.height(12.dp))
+            // v0.3.0：已记住（30 天内不再推送）
+            val now = System.currentTimeMillis()
+            if (item.snoozedUntil > now) {
+                Text(
+                    text = "已记住 · ${formatSnoozeDate(item.snoozedUntil)} 前不再推送",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+                Spacer(Modifier.height(6.dp))
+            }
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -250,6 +269,12 @@ private fun WordbookCard(
                     Text("加入学习")
                 }
             }
+            Spacer(Modifier.height(8.dp))
+            OutlinedButton(
+                onClick = onRemember,
+                enabled = !busy && item.status != WordbookViewModel.STATUS_MASTERED,
+                modifier = Modifier.fillMaxWidth(),
+            ) { Text("已记住（30 天内不再推送）") }
         }
     }
 }

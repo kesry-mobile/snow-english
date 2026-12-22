@@ -8,6 +8,9 @@ import com.kesry.snowenglish.data.remote.GrammarSectionDto
 import com.kesry.snowenglish.data.remote.GrammarSummaryDto
 import com.kesry.snowenglish.data.remote.PackDto
 import com.kesry.snowenglish.data.remote.PhraseDto
+import com.kesry.snowenglish.data.remote.PriorityResponse
+import com.kesry.snowenglish.data.remote.PrioritySentenceDto
+import com.kesry.snowenglish.data.remote.PriorityWordDto
 import com.kesry.snowenglish.data.remote.SentenceExampleDto
 import com.kesry.snowenglish.data.remote.WordDto
 import com.kesry.snowenglish.data.remote.WordbookDto
@@ -19,6 +22,9 @@ import com.kesry.snowenglish.domain.model.GrammarPoint
 import com.kesry.snowenglish.domain.model.GrammarSection
 import com.kesry.snowenglish.domain.model.PackInfo
 import com.kesry.snowenglish.domain.model.Phrase
+import com.kesry.snowenglish.domain.model.PriorityFeed
+import com.kesry.snowenglish.domain.model.PrioritySentence
+import com.kesry.snowenglish.domain.model.PriorityWord
 import com.kesry.snowenglish.domain.model.SentenceExample
 import com.kesry.snowenglish.domain.model.StudyProgress
 import com.kesry.snowenglish.domain.model.Word
@@ -168,9 +174,15 @@ fun ProgressEntity.toDomain(): StudyProgress = StudyProgress(
     lastReviewedAt = lastReviewedAt,
     updatedAt = updatedAt,
     dirty = dirty,
+    snoozedUntil = snoozedUntil,
 )
 
-fun SrsState.toEntity(wordId: Long, now: Long, dirty: Boolean): ProgressEntity = ProgressEntity(
+fun SrsState.toEntity(
+    wordId: Long,
+    now: Long,
+    dirty: Boolean,
+    snoozedUntil: Long = 0L,
+): ProgressEntity = ProgressEntity(
     wordId = wordId,
     state = state.apiValue,
     ease = ease,
@@ -181,6 +193,7 @@ fun SrsState.toEntity(wordId: Long, now: Long, dirty: Boolean): ProgressEntity =
     lastReviewedAt = lastReviewedAt,
     updatedAt = now,
     dirty = dirty,
+    snoozedUntil = snoozedUntil,
 )
 
 // ── 单词本 ──────────────────────────────────────────────────────────────
@@ -197,6 +210,7 @@ fun WordbookDto.toEntity(): WordbookEntity = WordbookEntity(
     status = status,
     createdAt = DateUtils.parseRfc3339(createdAt),
     updatedAt = DateUtils.parseRfc3339(updatedAt),
+    snoozedUntil = DateUtils.parseRfc3339(snoozedUntil),
 )
 
 fun WordbookEntity.toDomain(): WordbookItem = WordbookItem(
@@ -211,6 +225,7 @@ fun WordbookEntity.toDomain(): WordbookItem = WordbookItem(
     status = status,
     createdAt = createdAt,
     updatedAt = updatedAt,
+    snoozedUntil = snoozedUntil,
 )
 
 // ── 每日统计 ────────────────────────────────────────────────────────────
@@ -247,6 +262,7 @@ fun SentenceExampleDto.toEntity(word: String, now: Long): SentenceExampleEntity 
     sourceUrl = sourceUrl,
     createdAt = DateUtils.parseRfc3339(createdAt),
     updatedAt = now,
+    occurrences = occurrences,
 )
 
 fun SentenceExampleEntity.toDomain(): SentenceExample = SentenceExample(
@@ -259,4 +275,32 @@ fun SentenceExampleEntity.toDomain(): SentenceExample = SentenceExample(
     }.getOrDefault(emptyList()).map { ExampleGrammar(it.code, it.label, it.explanation, it.evidence) },
     sourceUrl = sourceUrl,
     createdAt = createdAt,
+    occurrences = occurrences,
+)
+
+// ── 优先推送（v0.3.0） ─────────────────────────────────────────────────
+
+fun PriorityWordDto.toDomain(): PriorityWord = PriorityWord(
+    word = word,
+    wordId = wordId,
+    wordbookId = wordbookId,
+    translation = translation,
+    phonetic = phonetic,
+    partOfSpeech = partOfSpeech,
+    occurrences = occurrences,
+    sentenceCount = sentenceCount,
+    lastSeenAt = DateUtils.parseRfc3339(lastSeenAt),
+)
+
+fun PrioritySentenceDto.toDomain(): PrioritySentence = PrioritySentence(
+    text = text,
+    translation = translation,
+    occurrences = occurrences,
+    grammar = grammar.map { ExampleGrammar(it.code, it.label, it.explanation, it.evidence) },
+    lastSeenAt = DateUtils.parseRfc3339(lastSeenAt),
+)
+
+fun PriorityResponse.toDomain(): PriorityFeed = PriorityFeed(
+    words = words.map { it.toDomain() },
+    sentences = sentences.map { it.toDomain() },
 )

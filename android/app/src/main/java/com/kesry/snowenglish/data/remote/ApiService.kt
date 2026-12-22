@@ -72,4 +72,8 @@ interface ApiService {
         @Query("word") word: String,
         @Query("limit") limit: Int = 3,
     ): ExamplesResponse
+
+    /** 优先推送：重复出现次数最多的单词与句子（v0.3.0；服务端已过滤 mastered/snoozed/未到期复习词）。 */
+    @GET("priority")
+    suspend fun priority(@Query("limit") limit: Int = 20): PriorityResponse
 }

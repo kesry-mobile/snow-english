@@ -24,9 +24,11 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Quiz
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.School
+import androidx.compose.material.icons.filled.TrendingUp
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ElevatedCard
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -34,9 +36,13 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -44,6 +50,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.kesry.snowenglish.data.repo.SessionMode
+import com.kesry.snowenglish.domain.model.PrioritySentence
 import com.kesry.snowenglish.domain.stats.GoalCalculator
 import com.kesry.snowenglish.ui.components.InfoCard
 import com.kesry.snowenglish.ui.components.SectionTitle
@@ -167,7 +174,7 @@ fun HomeScreen(
                 }
             }
 
-            if (!state.loading && state.totalWords == 0) {
+            if (!state.loading && state.totalWords == 0 && state.priorityWordCount == 0) {
                 InfoCard {
                     Text("还没有可学习的词库", style = MaterialTheme.typography.titleMedium)
                     Spacer(Modifier.height(4.dp))
@@ -183,7 +190,7 @@ fun HomeScreen(
 
             Button(
                 onClick = { onStartStudy(SessionMode.AUTO) },
-                enabled = state.totalWords > 0 || state.dueCount > 0,
+                enabled = state.totalWords > 0 || state.dueCount > 0 || state.priorityWordCount > 0,
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(52.dp),
@@ -214,6 +221,11 @@ fun HomeScreen(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+            }
+
+            // v0.3.0：高频句子（GET /priority 的 sentences 前 3 条，可折叠）
+            if (state.prioritySentences.isNotEmpty()) {
+                HighFrequencySentencesCard(sentences = state.prioritySentences)
             }
 
             SectionTitle("快捷入口")
@@ -260,6 +272,64 @@ private fun QuickEntryCard(entry: QuickEntry, modifier: Modifier = Modifier) {
             )
             Spacer(Modifier.height(6.dp))
             Text(entry.label, style = MaterialTheme.typography.labelLarge)
+        }
+    }
+}
+
+/**
+ * 首页“高频句子”卡片（v0.3.0）：展示优先推送中重复出现次数最多的句子（前 3 条），
+ * 每条含英文原文、中文译文与出现次数；可折叠/展开。
+ */
+@Composable
+private fun HighFrequencySentencesCard(sentences: List<PrioritySentence>) {
+    var expanded by remember { mutableStateOf(true) }
+    InfoCard {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(
+                imageVector = Icons.Default.TrendingUp,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(18.dp),
+            )
+            Spacer(Modifier.width(6.dp))
+            Text(
+                text = "高频句子",
+                style = MaterialTheme.typography.titleMedium,
+                modifier = Modifier.weight(1f),
+            )
+            TextButton(onClick = { expanded = !expanded }) {
+                Text(if (expanded) "收起" else "展开")
+            }
+        }
+        if (expanded) {
+            sentences.take(3).forEachIndexed { index, sentence ->
+                if (index > 0) {
+                    Spacer(Modifier.height(8.dp))
+                    HorizontalDivider()
+                    Spacer(Modifier.height(8.dp))
+                }
+                Text(
+                    text = sentence.text,
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                if (sentence.translation.isNotBlank()) {
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        text = sentence.translation,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = "出现 ${sentence.occurrences} 次",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
         }
     }
 }

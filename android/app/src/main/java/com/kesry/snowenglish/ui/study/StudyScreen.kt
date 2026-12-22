@@ -20,6 +20,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Done
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material3.Button
@@ -32,11 +33,15 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -69,12 +74,21 @@ fun StudySessionScreen(
     val viewModel: StudyViewModel = containerViewModel { StudyViewModel(it) }
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val container = LocalAppContainer.current
+    val snackbarHostState = remember { SnackbarHostState() }
 
     LaunchedEffect(mode) { viewModel.start(mode) }
     BackHandler(onBack = onExit)
+    LaunchedEffect(state.message) {
+        val message = state.message
+        if (message != null) {
+            snackbarHostState.showSnackbar(message)
+            viewModel.clearMessage()
+        }
+    }
 
     Scaffold(
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
+        snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             SnowTopBar(
                 title = when (state.mode) {
@@ -116,6 +130,7 @@ fun StudySessionScreen(
                 container = container,
                 onReveal = viewModel::reveal,
                 onRate = viewModel::rate,
+                onRemember = viewModel::remember,
                 modifier = Modifier.padding(padding),
             )
         }
@@ -128,6 +143,7 @@ private fun StudyContent(
     container: AppContainer,
     onReveal: () -> Unit,
     onRate: (Rating) -> Unit,
+    onRemember: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val word = state.current ?: return
@@ -255,6 +271,21 @@ private fun StudyContent(
                     onClick = { onRate(Rating.GOOD) },
                 )
             }
+        }
+        // v0.3.0：已记住（30 天内不再推送）——无需自评即可跳过该词
+        Spacer(Modifier.height(2.dp))
+        TextButton(
+            onClick = onRemember,
+            enabled = !state.saving && !state.remembering,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Icon(
+                imageVector = Icons.Default.Done,
+                contentDescription = null,
+                modifier = Modifier.size(18.dp),
+            )
+            Spacer(Modifier.width(6.dp))
+            Text("已记住（30 天内不再推送）")
         }
         Spacer(Modifier.height(8.dp))
     }
@@ -464,6 +495,16 @@ private fun MoreExamplesSection(
                         text = example.translation,
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+                // v0.3.0：服务端按重复出现次数降序返回，这里显示“出现 N 次”
+                if (example.occurrences > 0) {
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        text = "出现 ${example.occurrences} 次",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.fillMaxWidth(),
                     )
                 }

@@ -3,19 +3,23 @@ package com.kesry.snowenglish.data.repo
 import com.kesry.snowenglish.data.local.AppDatabase
 import com.kesry.snowenglish.data.local.PendingEntity
 import com.kesry.snowenglish.data.local.WordEntity
+import com.kesry.snowenglish.data.local.WordbookEntity
 import com.kesry.snowenglish.data.local.toDomain
 import com.kesry.snowenglish.data.local.toEntity
 import com.kesry.snowenglish.data.prefs.UserPrefs
 import com.kesry.snowenglish.data.remote.DefinitionDto
 import com.kesry.snowenglish.domain.model.DailyStats
+import com.kesry.snowenglish.domain.model.PriorityWord
 import com.kesry.snowenglish.domain.model.StudyProgress
 import com.kesry.snowenglish.domain.model.Word
 import com.kesry.snowenglish.domain.model.WordbookItem
 import com.kesry.snowenglish.domain.srs.CardState
 import com.kesry.snowenglish.domain.srs.Rating
+import com.kesry.snowenglish.domain.srs.SnoozePolicy
 import com.kesry.snowenglish.domain.srs.SrsScheduler
 import com.kesry.snowenglish.domain.srs.SrsState
 import com.kesry.snowenglish.domain.stats.GoalCalculator
+import com.kesry.snowenglish.domain.study.StudyQueuePlanner
 import com.kesry.snowenglish.sync.PendingType
 import com.kesry.snowenglish.sync.SyncPlanner
 import com.kesry.snowenglish.util.AppJson
@@ -23,14 +27,22 @@ import com.kesry.snowenglish.util.DateUtils
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import kotlinx.serialization.encodeToString
+import java.util.Locale
 
-/** 学习会话模式：自动（到期优先 + 新词）、只复习、只学新词。 */
+/** 学习会话模式：自动（到期复习 → 优先词 → 新词）、只复习、只学新词。 */
 enum class SessionMode { AUTO, REVIEW, NEW_ONLY }
 
 data class ReviewOutcome(
     val wasNew: Boolean,
     val correct: Boolean,
     val state: SrsState,
+)
+
+/** “已记住”结果：静默截止时间与关联的单词本条目（无则 null）。 */
+data class RememberOutcome(
+    val wordId: Long,
+    val snoozeUntil: Long,
+    val wordbookId: Long? = null,
 )
 
 /**
@@ -78,11 +90,22 @@ class StudyRepository(
     }
 
     /**
-     * 生成会话队列：到期复习词（dueAt <= now，按到期时间升序）在前，
-     * 新词在后（数量受每日目标剩余额度限制）。
+     * 生成会话队列（v0.3.0）：到期复习词（dueAt <= now 且不在 snooze 静默期）→
+     * 优先词（重复次数高，仅自动模式加入）→ 新词（数量受每日目标剩余额度限制）。
+     * 按 word id 去重，组内保持原顺序。
      */
-    suspend fun buildSession(mode: SessionMode, now: Long = System.currentTimeMillis()): List<Word> {
+    suspend fun buildSession(
+        mode: SessionMode,
+        priorityWords: List<PriorityWord> = emptyList(),
+        now: Long = System.currentTimeMillis(),
+    ): List<Word> {
         val due = if (mode == SessionMode.NEW_ONLY) emptyList() else dueWords(limit = 100, now = now)
+        // “只复习到期词 / 只学新词”保持字面语义，优先词只在自动模式（首页主按钮）加入
+        val priority = if (mode == SessionMode.AUTO && priorityWords.isNotEmpty()) {
+            resolvePriorityWords(priorityWords, now)
+        } else {
+            emptyList()
+        }
         val newLimit = if (mode == SessionMode.REVIEW) {
             0
         } else {
@@ -91,7 +114,78 @@ class StudyRepository(
             GoalCalculator.newToLearn(availableNewCount(), today.learned, goal)
         }
         val new = newWords(newLimit)
-        return (due + new).distinctBy { it.id }
+        return StudyQueuePlanner.merge(due = due, priority = priority, new = new, idOf = { it.id })
+    }
+
+    /**
+     * 把服务端优先词（GET /priority 的 words）映射为本地学习卡片：
+     * - wordId 命中本地词库（或本地存在同名单词）→ 使用词库 Word（正 id，进度可同步）；
+     * - 否则用单词本信息构造本地卡片（负 id：优先 -wordbookId，沿用单词本本地学习机制）；
+     * - 本地已掌握或仍在 snooze 静默期的词跳过（服务端已过滤，这里兜底）。
+     */
+    suspend fun resolvePriorityWords(
+        priority: List<PriorityWord>,
+        now: Long = System.currentTimeMillis(),
+    ): List<Word> {
+        val result = mutableListOf<Word>()
+        val seen = HashSet<Long>()
+        for (item in priority) {
+            val headword = item.word.trim()
+            if (headword.isEmpty()) continue
+            val byId = item.wordId?.let { id -> db.wordDao().get(id) }
+            val entity = byId
+                ?: db.wordDao().findByHeadword(headword)
+                ?: buildSyntheticPriorityWord(item, headword, now)
+            val progress = db.progressDao().get(entity.id)
+            if (progress != null &&
+                SnoozePolicy.shouldSkip(CardState.fromApi(progress.state), progress.snoozedUntil, now)
+            ) {
+                continue
+            }
+            if (seen.add(entity.id)) {
+                result.add(entity.toDomain())
+            }
+        }
+        return result
+    }
+
+    private suspend fun buildSyntheticPriorityWord(item: PriorityWord, headword: String, now: Long): WordEntity {
+        val wordbook = item.wordbookId?.let { db.wordbookDao().get(it) } ?: db.wordbookDao().findByWord(headword)
+        val syntheticId = -(wordbook?.id ?: syntheticPriorityId(headword))
+        val translation = item.translation.ifBlank { wordbook?.translation.orEmpty() }
+        val phonetic = item.phonetic.ifBlank { wordbook?.phonetic.orEmpty() }
+        val entity = WordEntity(
+            id = syntheticId,
+            packCode = WORDBOOK_PACK,
+            headword = headword,
+            phoneticUk = phonetic,
+            phoneticUs = phonetic,
+            partOfSpeech = item.partOfSpeech,
+            definitionsJson = AppJson.instance.encodeToString(
+                listOf(
+                    DefinitionDto(
+                        pos = item.partOfSpeech,
+                        meaning = translation,
+                        example = "",
+                        exampleZh = "",
+                    ),
+                ),
+            ),
+            phrasesJson = "[]",
+            tagsJson = AppJson.instance.encodeToString(listOf("priority")),
+            difficulty = 0,
+            audioUrl = "",
+            version = "",
+            updatedAt = now,
+        )
+        db.wordDao().insert(entity)
+        return entity
+    }
+
+    /** 没有单词本条目的优先词：用单词文本生成稳定的负 id（与 -wordbookId 的区间错开）。 */
+    private fun syntheticPriorityId(headword: String): Long {
+        val hash = (headword.trim().lowercase(Locale.ROOT).hashCode().toLong() and 0x7FFFFFFFL) % 1_000_000L
+        return 1_000_000L + hash
     }
 
     suspend fun progressOf(wordId: Long): StudyProgress? = db.progressDao().get(wordId)?.toDomain()
@@ -197,6 +291,73 @@ class StudyRepository(
         }
     }
 
+    /**
+     * “已记住”（v0.3.0）：30 天内不再推送该词。
+     * - progress：state=review、dueAt=snoozedUntil、snoozedUntil=snoozedUntil、lastReviewedAt=now
+     *   （ease/intervalDays/repetitions/lapses 保持不变）；正 id 的词写 pending 进度同步；
+     * - 若存在单词本条目（按 headword 或负 id 对应）：status=learning、snoozedUntil=snoozedUntil，
+     *   并写入 pending 单词本同步（PATCH 带 snoozedUntil）。
+     * 不计入当日 learned/reviewed/correct/wrong 统计。
+     */
+    suspend fun markRemembered(word: Word, now: Long = System.currentTimeMillis()): RememberOutcome {
+        val snoozeUntil = SnoozePolicy.snoozeUntil(now)
+        snoozeProgress(word.id, now, snoozeUntil)
+        val wordbook = db.wordbookDao().findByWord(word.headword) ?: wordbookForNegativeId(word.id)
+        if (wordbook != null) {
+            db.wordbookDao().updateStatusAndSnooze(wordbook.id, WORDBOOK_STATUS_LEARNING, snoozeUntil, now)
+            enqueueWordbookSnooze(wordbook.id, snoozeUntil, now)
+        }
+        return RememberOutcome(wordId = word.id, snoozeUntil = snoozeUntil, wordbookId = wordbook?.id)
+    }
+
+    /**
+     * 单词本条目“已记住”的进度部分：若已有对应学习词（词库同名或单词本负 id 卡片）则一并 snooze 其进度；
+     * 尚未加入学习的条目只需更新单词本 snooze（服务端按 wordbook.snoozed_until 过滤优先推送）。
+     */
+    suspend fun snoozeProgressForWordbook(
+        item: WordbookItem,
+        snoozeUntil: Long,
+        now: Long = System.currentTimeMillis(),
+    ) {
+        val contentWord = db.wordDao().findByHeadword(item.word)
+        val syntheticId = -item.id
+        when {
+            contentWord != null -> snoozeProgress(contentWord.id, now, snoozeUntil)
+            db.progressDao().get(syntheticId) != null -> snoozeProgress(syntheticId, now, snoozeUntil)
+            else -> Unit
+        }
+    }
+
+    private suspend fun snoozeProgress(wordId: Long, now: Long, snoozeUntil: Long) {
+        val existing = db.progressDao().get(wordId)?.toDomain()
+        val current = existing?.toSrsState() ?: SrsState()
+        val next = SnoozePolicy.snooze(current, now, snoozeUntil)
+        val syncable = wordId > 0
+        db.progressDao().upsert(
+            next.toEntity(wordId = wordId, now = now, dirty = syncable, snoozedUntil = snoozeUntil),
+        )
+        if (syncable) enqueueProgress(wordId, now)
+    }
+
+    private suspend fun wordbookForNegativeId(wordId: Long): WordbookEntity? =
+        if (wordId < 0) db.wordbookDao().get(-wordId) else null
+
+    /** 单词本“已记住”待同步项：同一单词本的旧待同步项先清除，避免旧状态覆盖新静默时间。 */
+    private suspend fun enqueueWordbookSnooze(wordbookId: Long, snoozeUntil: Long, now: Long) {
+        val payload = SyncPlanner.wordbookPayload(
+            id = wordbookId,
+            status = WORDBOOK_STATUS_LEARNING,
+            snoozedUntil = DateUtils.formatRfc3339(snoozeUntil),
+        )
+        val stale = db.pendingDao().getByType(PendingType.WORDBOOK)
+            .filter { SyncPlanner.parseWordbookPayload(it.payloadJson)?.id == wordbookId }
+            .map { it.id }
+        if (stale.isNotEmpty()) db.pendingDao().deleteByIds(stale)
+        db.pendingDao().insert(
+            PendingEntity(type = PendingType.WORDBOOK, payloadJson = payload, createdAt = now),
+        )
+    }
+
     suspend fun enqueueProgress(wordId: Long, now: Long = System.currentTimeMillis()) {
         val payload = SyncPlanner.progressPayload(wordId)
         db.pendingDao().deleteByPayload(PendingType.PROGRESS, payload)
@@ -211,5 +372,7 @@ class StudyRepository(
 
     companion object {
         const val WORDBOOK_PACK = "wordbook"
+        /** 单词本“已记住”后的状态（与 WordbookViewModel.STATUS_LEARNING 一致）。 */
+        const val WORDBOOK_STATUS_LEARNING = "learning"
     }
 }

@@ -19,7 +19,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         MetaEntity::class,
         SentenceExampleEntity::class,
     ],
-    version = 2,
+    version = 3,
     exportSchema = false,
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -66,9 +66,21 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * v2 → v3（v0.3.0）：progress / wordbook 增加 snoozedUntil（“已记住”30 天静默），
+         * sentence_examples 增加 occurrences。仅 ALTER TABLE 加列，不清空任何已有数据。
+         */
+        val MIGRATION_2_3: Migration = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(DatabaseMigrations.ADD_PROGRESS_SNOOZED_UNTIL)
+                db.execSQL(DatabaseMigrations.ADD_WORDBOOK_SNOOZED_UNTIL)
+                db.execSQL(DatabaseMigrations.ADD_EXAMPLE_OCCURRENCES)
+            }
+        }
+
         fun build(context: Context): AppDatabase =
             Room.databaseBuilder(context.applicationContext, AppDatabase::class.java, DB_NAME)
-                .addMigrations(MIGRATION_1_2)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                 .fallbackToDestructiveMigration()
                 .build()
     }

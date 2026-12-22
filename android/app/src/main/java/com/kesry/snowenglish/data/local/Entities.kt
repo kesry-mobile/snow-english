@@ -1,5 +1,6 @@
 package com.kesry.snowenglish.data.local
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.PrimaryKey
 
@@ -63,6 +64,8 @@ data class ProgressEntity(
     val lastReviewedAt: Long,
     val updatedAt: Long,
     val dirty: Boolean,
+    /** v0.3.0：已记住后的静默截止时间（0 表示未 snooze）。 */
+    @ColumnInfo(defaultValue = "0") val snoozedUntil: Long = 0L,
 )
 
 /** 服务端同步来的单词本条目。 */
@@ -79,6 +82,8 @@ data class WordbookEntity(
     val status: String,
     val createdAt: Long,
     val updatedAt: Long,
+    /** v0.3.0：已记住后的静默截止时间（0 表示未 snooze）。 */
+    @ColumnInfo(defaultValue = "0") val snoozedUntil: Long = 0L,
 )
 
 /** 每日学习统计（date 为用户本地日期 yyyy-MM-dd）。 */
@@ -125,4 +130,6 @@ data class SentenceExampleEntity(
     val sourceUrl: String,
     val createdAt: Long,
     val updatedAt: Long,
+    /** v0.3.0：该句重复出现次数（服务端按次数降序返回）。 */
+    @ColumnInfo(defaultValue = "0") val occurrences: Int = 0,
 )

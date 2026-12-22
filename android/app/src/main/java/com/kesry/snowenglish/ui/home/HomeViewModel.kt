@@ -4,6 +4,8 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.kesry.snowenglish.di.AppContainer
 import com.kesry.snowenglish.domain.model.DailyStats
+import com.kesry.snowenglish.domain.model.PriorityFeed
+import com.kesry.snowenglish.domain.model.PrioritySentence
 import com.kesry.snowenglish.domain.srs.CardState
 import com.kesry.snowenglish.domain.stats.GoalCalculator
 import com.kesry.snowenglish.util.DateUtils
@@ -17,7 +19,7 @@ import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
-/** 首页：今日新学/复习、目标进度、连续打卡、待学数量与快捷入口。 */
+/** 首页：今日新学/复习、目标进度、连续打卡、高频句子（v0.3.0）、待学数量与快捷入口。 */
 class HomeViewModel(private val container: AppContainer) : ViewModel() {
     data class UiState(
         val loading: Boolean = true,
@@ -32,6 +34,10 @@ class HomeViewModel(private val container: AppContainer) : ViewModel() {
         val streak: Int = 0,
         val pendingCount: Int = 0,
         val syncing: Boolean = false,
+        /** v0.3.0：GET /priority 的 sentences 前 3 条（首页“高频句子”卡片）。 */
+        val prioritySentences: List<PrioritySentence> = emptyList(),
+        /** v0.3.0：优先词数量（用于判断是否还有可学的优先词）。 */
+        val priorityWordCount: Int = 0,
     )
 
     private data class Snapshot(
@@ -53,6 +59,18 @@ class HomeViewModel(private val container: AppContainer) : ViewModel() {
         _uiState.update {
             it.copy(dateLabel = LocalDate.now().format(DateTimeFormatter.ofPattern("M月d日 EEEE", Locale.CHINA)))
         }
+        // 先展示上次缓存的优先推送结果（离线可用），进入首页后 refresh() 再拉取最新
+        viewModelScope.launch {
+            val cached = runCatching { container.priorityRepository.cached() }.getOrNull()
+            if (cached != null) {
+                _uiState.update {
+                    it.copy(
+                        prioritySentences = cached.sentences.take(MAX_HIGH_FREQ_SENTENCES),
+                        priorityWordCount = cached.words.size,
+                    )
+                }
+            }
+        }
         viewModelScope.launch {
             combine(
                 container.prefs.prefs,
@@ -63,7 +81,9 @@ class HomeViewModel(private val container: AppContainer) : ViewModel() {
             ) { prefs, stats, progress, words, pending ->
                 val today = stats.firstOrNull { it.date == todayDate } ?: DailyStats.empty(todayDate)
                 val now = System.currentTimeMillis()
-                val due = progress.count { it.state != CardState.NEW && it.dueAt <= now }
+                val due = progress.count {
+                    it.state != CardState.NEW && it.dueAt <= now && it.snoozedUntil <= now
+                }
                 val progressById = progress.associateBy { it.wordId }
                 val currentPack = prefs.currentPack
                 val availableNew = words.count { word ->
@@ -113,7 +133,21 @@ class HomeViewModel(private val container: AppContainer) : ViewModel() {
             if (_uiState.value.syncing) return@launch
             _uiState.update { it.copy(syncing = true) }
             runCatching { container.syncManager.sync() }
-            _uiState.update { it.copy(syncing = false, loading = false) }
+            // v0.3.0：拉取优先推送（网络优先，失败回退缓存），用于“高频句子”卡片与主按钮状态
+            val feed = runCatching { container.priorityRepository.load() }.getOrDefault(PriorityFeed.EMPTY)
+            _uiState.update {
+                it.copy(
+                    syncing = false,
+                    loading = false,
+                    prioritySentences = feed.sentences.take(MAX_HIGH_FREQ_SENTENCES),
+                    priorityWordCount = feed.words.size,
+                )
+            }
         }
+    }
+
+    companion object {
+        /** 首页“高频句子”最多展示条数。 */
+        const val MAX_HIGH_FREQ_SENTENCES = 3
     }
 }

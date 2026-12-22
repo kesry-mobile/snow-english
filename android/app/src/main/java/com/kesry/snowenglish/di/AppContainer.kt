@@ -12,6 +12,7 @@ import com.kesry.snowenglish.data.repo.AuthRepository
 import com.kesry.snowenglish.data.repo.ContentRepository
 import com.kesry.snowenglish.data.repo.ExampleRepository
 import com.kesry.snowenglish.data.repo.MetaStore
+import com.kesry.snowenglish.data.repo.PriorityRepository
 import com.kesry.snowenglish.data.repo.StatsRepository
 import com.kesry.snowenglish.data.repo.StudyRepository
 import com.kesry.snowenglish.data.repo.WordbookRepository
@@ -79,6 +80,7 @@ class AppContainer(app: Application) {
     val contentRepository = ContentRepository(api, database, prefs, meta)
     val studyRepository = StudyRepository(database, prefs, contentRepository)
     val exampleRepository = ExampleRepository(api, database)
+    val priorityRepository = PriorityRepository(api, meta)
     val wordbookRepository = WordbookRepository(api, database)
     val statsRepository = StatsRepository(database, meta)
     val syncManager = SyncManager(

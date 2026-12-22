@@ -82,6 +82,8 @@ data class StudyProgress(
     val lastReviewedAt: Long,
     val updatedAt: Long,
     val dirty: Boolean,
+    /** v0.3.0：已记住后的静默截止时间（0 表示未 snooze）。 */
+    val snoozedUntil: Long = 0L,
 ) {
     fun toSrsState(): SrsState = SrsState(
         state = state,
@@ -93,7 +95,9 @@ data class StudyProgress(
         lastReviewedAt = lastReviewedAt,
     )
 
-    val isDue: Boolean get() = state != CardState.NEW && dueAt <= System.currentTimeMillis()
+    val isDue: Boolean
+        get() = state != CardState.NEW && dueAt <= System.currentTimeMillis() &&
+            snoozedUntil <= System.currentTimeMillis()
 }
 
 data class WordbookItem(
@@ -108,6 +112,8 @@ data class WordbookItem(
     val status: String,
     val createdAt: Long,
     val updatedAt: Long,
+    /** v0.3.0：已记住后的静默截止时间（0 表示未 snooze）。 */
+    val snoozedUntil: Long = 0L,
 )
 
 data class DailyStats(
@@ -165,4 +171,37 @@ data class SentenceExample(
     val grammar: List<ExampleGrammar> = emptyList(),
     val sourceUrl: String = "",
     val createdAt: Long = 0L,
+    /** v0.3.0：该句重复出现次数（服务端按次数降序返回）。 */
+    val occurrences: Int = 0,
 )
+
+/** 优先推送的单词（GET /priority；服务端已按出现次数排序并过滤 mastered / snoozed / 未到期复习词）。 */
+data class PriorityWord(
+    val word: String,
+    val wordId: Long? = null,
+    val wordbookId: Long? = null,
+    val translation: String = "",
+    val phonetic: String = "",
+    val partOfSpeech: String = "",
+    val occurrences: Int = 0,
+    val sentenceCount: Int = 0,
+    val lastSeenAt: Long = 0L,
+)
+
+/** 高频句子（首页“高频句子”卡片与优先推送）。 */
+data class PrioritySentence(
+    val text: String,
+    val translation: String = "",
+    val occurrences: Int = 0,
+    val grammar: List<ExampleGrammar> = emptyList(),
+    val lastSeenAt: Long = 0L,
+)
+
+data class PriorityFeed(
+    val words: List<PriorityWord> = emptyList(),
+    val sentences: List<PrioritySentence> = emptyList(),
+) {
+    companion object {
+        val EMPTY: PriorityFeed = PriorityFeed()
+    }
+}

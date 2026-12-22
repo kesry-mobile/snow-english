@@ -16,6 +16,8 @@ object MetaKeys {
     const val TOTAL_LEARNED = "totalLearned"
     const val MASTERED_COUNT = "masteredCount"
     const val PENDING_DAILY_GOAL = "pendingDailyGoal"
+    /** v0.3.0：优先推送（GET /priority）上次成功结果的 JSON 缓存。 */
+    const val PRIORITY_CACHE = "priorityCache"
 }
 
 /** meta 键值表的简单封装（contentVersion、lastSyncAt、streak 等）。 */

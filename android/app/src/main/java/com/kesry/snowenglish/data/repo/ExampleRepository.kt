@@ -24,7 +24,8 @@ object ExampleMerge {
      * 决定展示哪些例句：
      * - network != null：以服务端结果为准（即使为空列表也不回退旧缓存）；
      * - network == null（网络失败/离线）：回退本地缓存；
-     * - 统一按时间倒序（createdAt 降序，其次 sentenceId 降序）截取最多 limit 条。
+     * - 统一排序：重复出现次数降序（v0.3.0，服务端已按次数排序），其次 createdAt 降序、sentenceId 降序，
+     *   截取最多 limit 条。
      */
     fun resolve(
         network: List<SentenceExample>?,
@@ -33,7 +34,11 @@ object ExampleMerge {
     ): List<SentenceExample> {
         val source = network ?: cached
         return source
-            .sortedWith(compareByDescending<SentenceExample> { it.createdAt }.thenByDescending { it.sentenceId })
+            .sortedWith(
+                compareByDescending<SentenceExample> { it.occurrences }
+                    .thenByDescending { it.createdAt }
+                    .thenByDescending { it.sentenceId },
+            )
             .take(limit.coerceAtLeast(0))
     }
 }

@@ -19,7 +19,12 @@ data class ProgressPendingPayload(val wordId: Long)
 data class CheckinPendingPayload(val date: String)
 
 @Serializable
-data class WordbookPendingPayload(val id: Long, val status: String)
+data class WordbookPendingPayload(
+    val id: Long,
+    val status: String,
+    /** v0.3.0：“已记住”静默截止时间（RFC3339）；普通状态变更时为 null（旧队列项解码同样为 null）。 */
+    val snoozedUntil: String? = null,
+)
 
 /**
  * 待同步队列的纯函数工具：payload 编解码、分批、去重。
@@ -46,8 +51,8 @@ object SyncPlanner {
     fun parseCheckinDate(payloadJson: String): String? =
         runCatching { AppJson.instance.decodeFromString<CheckinPendingPayload>(payloadJson).date }.getOrNull()
 
-    fun wordbookPayload(id: Long, status: String): String =
-        AppJson.instance.encodeToString(WordbookPendingPayload(id, status))
+    fun wordbookPayload(id: Long, status: String, snoozedUntil: String? = null): String =
+        AppJson.instance.encodeToString(WordbookPendingPayload(id, status, snoozedUntil))
 
     fun parseWordbookPayload(payloadJson: String): WordbookPendingPayload? =
         runCatching { AppJson.instance.decodeFromString<WordbookPendingPayload>(payloadJson) }.getOrNull()
