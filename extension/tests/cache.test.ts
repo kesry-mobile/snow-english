@@ -44,36 +44,38 @@ afterEach(() => {
 describe('translateCache migration', () => {
   it('ignores legacy keys when reading and removes them during cleanup', async () => {
     const now = Date.now();
-    const v2Key = `${TRANSLATE_CACHE_VERSION}\u0000youdaoDict\u0000zh-Hans\u0000configuration`;
-    const legacyKey = 'auto\u0000zh-Hans\u0000configuration';
+    const v3Key = `${TRANSLATE_CACHE_VERSION}\u0000bing\u0000zh-Hans\u0000configuration`;
+    const v2Key = 'v2\u0000auto\u0000zh-Hans\u0000configuration';
+    const v1Key = 'auto\u0000zh-Hans\u0000configuration';
     const store: Record<string, unknown> = {
       translateCache: {
-        [legacyKey]: { t: '和', ts: now },
-        [v2Key]: { t: 'n. 布局，构造；配置', ts: now },
+        [v1Key]: { t: '和', ts: now },
+        [v2Key]: { t: '组态', ts: now },
+        [v3Key]: { t: 'n. 布局，构造；配置', ts: now },
       },
     };
     installChrome(store);
 
     const filtered = await getTranslateCache();
-    expect(Object.keys(filtered)).toEqual([v2Key]);
-    expect(filtered[v2Key].t).toBe('n. 布局，构造；配置');
+    expect(Object.keys(filtered)).toEqual([v3Key]);
+    expect(filtered[v3Key].t).toBe('n. 布局，构造；配置');
 
     await cleanupLegacyTranslateCache();
     const cleaned = store.translateCache as Record<string, { t: string; ts: number }>;
-    expect(Object.keys(cleaned)).toEqual([v2Key]);
-    expect(cleaned[v2Key].t).toBe('n. 布局，构造；配置');
+    expect(Object.keys(cleaned)).toEqual([v3Key]);
+    expect(cleaned[v3Key].t).toBe('n. 布局，构造；配置');
   });
 
-  it('leaves an already-clean v2 cache untouched', async () => {
+  it('leaves an already-clean v3 cache untouched', async () => {
     const now = Date.now();
-    const v2Key = `${TRANSLATE_CACHE_VERSION}\u0000auto\u0000zh-Hans\u0000hello world`;
+    const v3Key = `${TRANSLATE_CACHE_VERSION}\u0000auto\u0000zh-Hans\u0000hello world`;
     const store: Record<string, unknown> = {
-      translateCache: { [v2Key]: { t: '你好 世界', ts: now } },
+      translateCache: { [v3Key]: { t: '你好 世界', ts: now } },
     };
     installChrome(store);
 
     await cleanupLegacyTranslateCache();
     const cleaned = store.translateCache as Record<string, { t: string; ts: number }>;
-    expect(Object.keys(cleaned)).toEqual([v2Key]);
+    expect(Object.keys(cleaned)).toEqual([v3Key]);
   });
 });

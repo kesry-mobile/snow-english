@@ -222,10 +222,12 @@ type Message =
 - popup 与 options 均显示当前版本、检查更新按钮、发现新版本提示与更新按钮；options 中说明更新不会清除 `chrome.storage.local`（设置、登录态、待同步队列）。
 - 配置持久化：`chrome.storage.local` 在扩展更新/重新加载后保留（同一扩展 ID）；卸载重装或从不同目录加载 unpacked 扩展会生成新 ID，配置丢失。unpacked 更新方式：下载 zip 解压覆盖同一目录 → `chrome://extensions` 点击"重新加载"（不要移除扩展）。
 
-## 16. 单词翻译质量与缓存版本（v0.3.1）
+## 16. 单词翻译质量与缓存版本（v0.3.2）
 
-- **问题**：MyMemory 对 `configuration` 返回错误翻译记忆“和”，且结果被缓存；当前网络下 Bing auth 不可用、有道 fanyi 返回空。
-- **单词链**：英文单词 → 中文时，自动源顺序改为 `youdaoDict（有道词典 jsonapi）→ bing → chrome`，跳过 MyMemory 与有道 fanyi。
-- **词典解析**：`GET https://dict.youdao.com/jsonapi?q=<word>`，取 `ec.word[0].trs[].tr[].l.i[]`，去重后以“；”拼接（如 `configuration` → `n. 布局，构造；配置`）；同时可解析 `ukphone`/`usphone`。
-- **句子链**：保持 `bing → youdao（fanyi，失败时仅对英文单词→中文用词典兜底）→ mymemory → chrome`；MyMemory 过滤空结果、原文=译文、配额/警告文本。
-- **缓存**：缓存键前缀升为 `v2`；读取时忽略旧键，扩展安装/启动时清理旧 `translateCache`，避免继续命中旧的错误译文。
+- **问题**：v0.3.1 直连 `dict.youdao.com`，但该域名对 `Origin: chrome-extension://` 返回 403；自动链退到 Chrome 内置翻译，`configuration` 被译为“组态”。更早版本则退到 MyMemory 得到“和”。
+- **方案（不依赖服务端）**：Bing provider 改为免费网页版翻译：
+  - `GET https://www.bing.com/translator`（跟随重定向，最终可能是 `https://cn.bing.com/translator`），从页面解析 `IG:"..."`、`data-iid="..."`、`params_AbusePreventionHelper = [<key>,"<token>"`；
+  - `POST {最终 origin}/ttranslatev3?isVertical=1&&IG=<IG>&IID=<IID>`，表单 `fromLang`（`auto` → `auto-detect`）、`to`、`text`、`token`、`key`；
+  - 响应 `[{"translations":[{"text":"配置"}]}]`；页面 token/IG/IID 缓存约 10 分钟，失败/过期重新拉页面并重试一次；保留长文本分块。
+- **自动源**：单个英文单词 → 中文 `bing → chrome`（跳过 MyMemory）；句子/长文本 `bing → youdao → mymemory → chrome`。移除 `youdaoDict` 与有道词典直连。
+- **缓存**：缓存键前缀升为 `v3`（旧 v1/v2 的“和/组态”不再命中）；读取时忽略旧键，扩展安装/启动时清理旧 `translateCache`。

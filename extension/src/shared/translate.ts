@@ -21,7 +21,7 @@ import { ProviderError } from './types';
  *
  * - 纯函数 + 依赖注入：翻译源以 map 传入，缓存以 accessor 传入，便于单元测试。
  * - auto 顺序：句子/长文本 bing → youdao → mymemory → chrome；
- *   单个英文单词 → 中文 youdaoDict → bing → chrome（跳过 MyMemory）。
+ *   单个英文单词 → 中文 bing → chrome（跳过 MyMemory）。
  * - 相同 (text, to, provider) 命中缓存（TTL 7 天，最多 500 条）。
  * - 长文本（>2000 字符）按段落/句子切分后逐段翻译再拼接。
  */
@@ -78,7 +78,7 @@ export function translateCacheKey(text: string, to: string, provider: ProviderSe
   return `${TRANSLATE_CACHE_VERSION}\u0000${provider}\u0000${to}\u0000${normalizeForCache(text)}`;
 }
 
-/** 单个英文单词（允许内部连字符/撇号），用于选择词典优先链。 */
+/** 单个英文单词（允许内部连字符/撇号），用于选择单词优先链（bing → chrome）。 */
 export function isEnglishWord(text: string): boolean {
   return /^[A-Za-z][A-Za-z'-]*$/.test(text.trim());
 }

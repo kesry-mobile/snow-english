@@ -1,8 +1,6 @@
 import type { FetchLike } from '../types';
 import { ProviderError } from '../types';
 import type { ProviderFn, ProviderRequest } from '../translate';
-import { isChineseTarget, isEnglishWord } from '../translate';
-import { translateYoudaoDict } from './youdaoDict';
 
 /**
  * 有道免费翻译（JSON 接口）。
@@ -50,7 +48,7 @@ export function parseYoudaoResponse(data: unknown): string {
   return result;
 }
 
-async function requestYoudaoTranslate(req: ProviderRequest, fetchImpl: FetchLike): Promise<string> {
+async function requestYoudao(req: ProviderRequest, fetchImpl: FetchLike): Promise<string> {
   const url = `${YOUDAO_TRANSLATE_URL}?&doctype=json&type=AUTO&i=${encodeURIComponent(req.text)}`;
   let response: Response;
   try {
@@ -72,34 +70,6 @@ async function requestYoudaoTranslate(req: ProviderRequest, fetchImpl: FetchLike
     throw new ProviderError('BAD_RESPONSE', `有道翻译响应解析失败：${errorMessage(error)}`, { provider: 'youdao' });
   }
   return parseYoudaoResponse(data);
-}
-
-/**
- * 有道源：优先 fanyi 翻译接口；失败/空结果时用有道词典兜底
- * （当前网络下 fanyi 可能返回空，词典仍可用）。
- */
-async function requestYoudao(req: ProviderRequest, fetchImpl: FetchLike): Promise<string> {
-  try {
-    return await requestYoudaoTranslate(req, fetchImpl);
-  } catch (error) {
-    if (req.signal?.aborted) throw error;
-    if (error instanceof ProviderError && error.code === 'ABORTED') throw error;
-    // 词典兜底只适用于“英文单词 → 中文”；其他语言/句子不要把中文释义混进译文。
-    if (!isChineseTarget(req.to) || !isEnglishWord(req.text) || !['auto', 'en'].includes(req.from)) {
-      throw error;
-    }
-    try {
-      return await translateYoudaoDict(req, { fetchImpl });
-    } catch (dictError) {
-      if (error instanceof ProviderError) {
-        const detail = dictError instanceof Error ? dictError.message : String(dictError);
-        throw new ProviderError(error.code, `${error.message}（有道词典兜底失败：${detail}）`, {
-          provider: 'youdao',
-        });
-      }
-      throw dictError;
-    }
-  }
 }
 
 export function youdaoProvider(fetchImpl: FetchLike = fetch): ProviderFn {

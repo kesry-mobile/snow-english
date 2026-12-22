@@ -27,7 +27,6 @@ import {
 import { bingProvider } from './shared/providers/bing';
 import { mymemoryProvider } from './shared/providers/mymemory';
 import { youdaoProvider } from './shared/providers/youdao';
-import { youdaoDictProvider } from './shared/providers/youdaoDict';
 import { createQueueItem, enqueueWord, removeByClientIds, takeBatch } from './shared/queue';
 import * as store from './shared/storage';
 import { createMemoryCache, translateText } from './shared/translate';
@@ -180,7 +179,6 @@ function createProviders(tabId: number | null): Partial<Record<ProviderId, Provi
   return {
     bing: bingProvider(),
     youdao: youdaoProvider(),
-    youdaoDict: youdaoDictProvider(),
     mymemory: mymemoryProvider(),
     chrome: async (req) => {
       if (tabId === null) {

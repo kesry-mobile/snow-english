@@ -7,7 +7,7 @@ import type {
 } from './types';
 
 /** 扩展版本号需与 manifest.json / package.json 保持一致（CI 会校验后两者）。 */
-export const EXTENSION_VERSION = '0.3.1';
+export const EXTENSION_VERSION = '0.3.2';
 
 export const STORAGE_KEYS = {
   settings: 'settings',
@@ -28,13 +28,13 @@ export const DEFAULT_SETTINGS: Settings = {
   selectionButton: true,
 };
 
-export const PROVIDER_IDS: readonly ProviderId[] = ['bing', 'youdao', 'youdaoDict', 'mymemory', 'chrome'];
+export const PROVIDER_IDS: readonly ProviderId[] = ['bing', 'youdao', 'mymemory', 'chrome'];
 
 /** auto 模式下的回退顺序。 */
 export const AUTO_PROVIDER_ORDER: readonly ProviderId[] = ['bing', 'youdao', 'mymemory', 'chrome'];
 
-/** 单个英文单词 → 中文时的 auto 顺序：有道词典优先，跳过 MyMemory。 */
-export const AUTO_WORD_PROVIDER_ORDER: readonly ProviderId[] = ['youdaoDict', 'bing', 'chrome'];
+/** 单个英文单词 → 中文时的 auto 顺序：必应优先，跳过 MyMemory。 */
+export const AUTO_WORD_PROVIDER_ORDER: readonly ProviderId[] = ['bing', 'chrome'];
 
 export const PROVIDER_SETTINGS: readonly ProviderSetting[] = ['auto', ...PROVIDER_IDS];
 
@@ -43,10 +43,9 @@ export const TARGET_LANGS: readonly TargetLang[] = ['zh-Hans', 'zh-Hant', 'en', 
 export const BILINGUAL_STYLES: readonly BilingualStyle[] = ['below', 'inline'];
 
 export const PROVIDER_LABELS: Record<ProviderSetting, string> = {
-  auto: '自动（单词：有道词典优先；句子：必应优先）',
+  auto: '自动（单词：必应优先）',
   bing: '必应翻译',
   youdao: '有道翻译',
-  youdaoDict: '有道词典',
   mymemory: 'MyMemory',
   chrome: 'Chrome 内置翻译',
 };
@@ -55,7 +54,6 @@ export const PROVIDER_SHORT_LABELS: Record<ProviderSetting, string> = {
   auto: '自动',
   bing: '必应',
   youdao: '有道',
-  youdaoDict: '有道词典',
   mymemory: 'MyMemory',
   chrome: 'Chrome 内置',
 };
@@ -95,7 +93,7 @@ export const TRANSLATE_CACHE_MAX_ENTRIES = 500;
 export const TRANSLATE_CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 
 /** 翻译缓存键版本前缀：升级缓存结构/修正错误译文时递增，旧键不再命中。 */
-export const TRANSLATE_CACHE_VERSION = 'v2';
+export const TRANSLATE_CACHE_VERSION = 'v3';
 
 /** 超过该长度的文本/译文不写入缓存，避免长段落挤占 chrome.storage.local 配额。 */
 export const MAX_CACHEABLE_TEXT_LENGTH = 2000;

@@ -3,6 +3,20 @@
 All notable changes to the Snow English Chrome extension are documented here.
 Format based on [Keep a Changelog](https://keepachangelog.com/); versioning follows [SemVer](https://semver.org/).
 
+## [0.3.2] - 2026-12-22
+
+### Fixed
+
+- Rebuilt the Bing free-translation provider to use the web translator flow: fetch `https://www.bing.com/translator` (follow redirects to e.g. `cn.bing.com`), parse `IG` / `data-iid` / `params_AbusePreventionHelper`, then POST to `{origin}/ttranslatev3?isVertical=1&&IG=<IG>&IID=<IID>` with `fromLang=auto-detect` (or the explicit source), `to`, `text`, `token` and `key`; parse `[{"translations":[{"text":"..."}]}]`.
+- Bing page tokens/IG/IID are cached for about 10 minutes; failed/expired translations clear the cache, refetch the page and retry once. Existing chunking/fallback logic is preserved.
+- Removed the direct Youdao dictionary provider (`dict.youdao.com` is rejected with 403 for `Origin: chrome-extension://`) and the Youdao translate → dictionary fallback; the auto word chain is now `bing → chrome` (never calls MyMemory), while sentences keep `bing → youdao → mymemory → chrome`.
+- Translation cache keys bumped to `v3`; old `v2` entries (including wrong “组态”/“和” results) are ignored and cleaned on install/startup.
+
+### Changed
+
+- Provider auto label/options updated to “自动（单词：必应优先）”; removal of the `youdaoDict` provider from settings and provider ids.
+- Version bumped to `0.3.2` in `manifest.json` and `package.json` (no new permissions).
+
 ## [0.3.1] - 2026-12-22
 
 ### Added

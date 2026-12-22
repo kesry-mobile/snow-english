@@ -1,8 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
-  BING_AUTH_URL,
+  BING_SESSION_TTL_MS,
+  BING_TRANSLATOR_URL,
+  isBingSessionFresh,
   parseBingResponse,
-  resetBingTokenCache,
+  parseBingTranslatorPage,
+  resetBingSessionCache,
   translateBing,
 } from '../src/shared/providers/bing';
 import { translateChromeBuiltin, isChromeTranslatorAvailable } from '../src/shared/providers/chromeBuiltin';
@@ -12,12 +15,6 @@ import {
   translateMyMemory,
 } from '../src/shared/providers/mymemory';
 import { parseYoudaoResponse, translateYoudao } from '../src/shared/providers/youdao';
-import {
-  YOUDAO_DICT_URL,
-  parseYoudaoDictResponse,
-  parseYoudaoDictTranslation,
-  translateYoudaoDict,
-} from '../src/shared/providers/youdaoDict';
 import type { FetchLike } from '../src/shared/types';
 import { ProviderError } from '../src/shared/types';
 
@@ -37,11 +34,24 @@ function textResponse(text: string, status = 200): Response {
   return new Response(text, { status, headers: { 'Content-Type': 'text/plain' } });
 }
 
-/** 构造一个带 exp 的假 JWT（只需要能被 atob 解析）。 */
-function makeJwt(expSeconds: number): string {
-  const encode = (value: unknown): string =>
-    btoa(JSON.stringify(value)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
-  return `${encode({ alg: 'HS256', typ: 'JWT' })}.${encode({ exp: expSeconds })}.signature`;
+function bingPageHtml(token = 'token-abc'): string {
+  return `
+    <html>
+      <head><script>var cfg = { IG:"ABCDEF1234" };</script></head>
+      <body>
+        <div id="rich_web" data-iid="translator.5023"></div>
+        <script>params_AbusePreventionHelper = [1234567890,"${token}",3600000];</script>
+      </body>
+    </html>`;
+}
+
+function htmlResponse(html: string, url: string, status = 200): Response {
+  return {
+    ok: status >= 200 && status < 300,
+    status,
+    url,
+    text: async () => html,
+  } as unknown as Response;
 }
 
 function makeFetch(
@@ -61,89 +71,131 @@ function makeFetch(
 
 describe('bing provider', () => {
   beforeEach(() => {
-    resetBingTokenCache();
+    resetBingSessionCache();
   });
 
-  it('fetches a JWT then translates with the Bearer token', async () => {
-    const jwt = makeJwt(Math.floor(Date.now() / 1000) + 600);
+  it('parses IG, IID, token and key from the translator page', () => {
+    expect(parseBingTranslatorPage(bingPageHtml())).toEqual({
+      ig: 'ABCDEF1234',
+      iid: 'translator.5023',
+      token: 'token-abc',
+      key: '1234567890',
+    });
+  });
+
+  it('fetches the page, posts to the final origin ttranslatev3 and parses translations', async () => {
     const { fetchImpl, calls } = makeFetch((url) => {
-      if (url === BING_AUTH_URL) return textResponse(jwt);
-      return jsonResponse([{ translations: [{ text: '你好', to: 'zh-Hans' }] }]);
+      if (url === BING_TRANSLATOR_URL) {
+        return htmlResponse(bingPageHtml(), 'https://cn.bing.com/translator');
+      }
+      return jsonResponse([{ translations: [{ text: '配置' }] }]);
     });
 
     const result = await translateBing(
-      { text: 'hello', from: 'auto', to: 'zh-Hans' },
+      { text: 'configuration', from: 'auto', to: 'zh-Hans' },
       { fetchImpl },
     );
 
-    expect(result).toBe('你好');
+    expect(result).toBe('配置');
     expect(calls).toHaveLength(2);
-    expect(calls[0].url).toBe(BING_AUTH_URL);
-    expect(calls[1].url).toContain('api-edge.cognitive.microsofttranslator.com/translate');
-    expect(calls[1].url).toContain('api-version=3.0');
-    expect(calls[1].url).toContain('to=zh-Hans');
-    expect(calls[1].url).not.toContain('from=');
-
-    const headers = calls[1].init?.headers as Record<string, string>;
-    expect(headers.Authorization).toBe(`Bearer ${jwt}`);
-    expect(headers['Content-Type']).toBe('application/json');
+    expect(calls[0].url).toBe(BING_TRANSLATOR_URL);
+    expect(calls[0].init?.method).toBe('GET');
+    expect(calls[0].init?.redirect).toBe('follow');
+    expect(calls[1].url).toBe(
+      'https://cn.bing.com/ttranslatev3?isVertical=1&&IG=ABCDEF1234&IID=translator.5023',
+    );
     expect(calls[1].init?.method).toBe('POST');
-    expect(JSON.parse(String(calls[1].init?.body))).toEqual([{ Text: 'hello' }]);
+    const headers = calls[1].init?.headers as Record<string, string>;
+    expect(headers['Content-Type']).toBe('application/x-www-form-urlencoded');
+    const body = new URLSearchParams(String(calls[1].init?.body));
+    expect(body.get('fromLang')).toBe('auto-detect');
+    expect(body.get('to')).toBe('zh-Hans');
+    expect(body.get('text')).toBe('configuration');
+    expect(body.get('token')).toBe('token-abc');
+    expect(body.get('key')).toBe('1234567890');
   });
 
   it('passes an explicit source language to bing', async () => {
-    const jwt = makeJwt(Math.floor(Date.now() / 1000) + 600);
     const { fetchImpl, calls } = makeFetch((url) => {
-      if (url === BING_AUTH_URL) return textResponse(jwt);
+      if (url === BING_TRANSLATOR_URL) {
+        return htmlResponse(bingPageHtml(), 'https://www.bing.com/translator');
+      }
       return jsonResponse([{ translations: [{ text: 'Hello' }] }]);
     });
 
-    await translateBing({ text: '你好', from: 'zh-Hans', to: 'en' }, { fetchImpl });
-    expect(calls[1].url).toContain('from=zh-Hans');
-    expect(calls[1].url).toContain('to=en');
+    const result = await translateBing({ text: '你好', from: 'zh-Hans', to: 'en' }, { fetchImpl });
+    expect(result).toBe('Hello');
+    const body = new URLSearchParams(String(calls[1].init?.body));
+    expect(body.get('fromLang')).toBe('zh-Hans');
+    expect(body.get('to')).toBe('en');
   });
 
-  it('caches the auth token across calls', async () => {
-    const jwt = makeJwt(Math.floor(Date.now() / 1000) + 600);
+  it('caches the page token across calls and expires after ten minutes', async () => {
     const { fetchImpl, calls } = makeFetch((url) => {
-      if (url === BING_AUTH_URL) return textResponse(jwt);
+      if (url === BING_TRANSLATOR_URL) {
+        return htmlResponse(bingPageHtml(), 'https://www.bing.com/translator');
+      }
       return jsonResponse([{ translations: [{ text: '译文' }] }]);
     });
 
     await translateBing({ text: 'one', from: 'auto', to: 'zh-Hans' }, { fetchImpl });
     await translateBing({ text: 'two', from: 'auto', to: 'zh-Hans' }, { fetchImpl });
 
-    expect(calls.filter((call) => call.url === BING_AUTH_URL)).toHaveLength(1);
-    expect(calls.filter((call) => call.url !== BING_AUTH_URL)).toHaveLength(2);
+    expect(calls.filter((call) => call.url === BING_TRANSLATOR_URL)).toHaveLength(1);
+    expect(calls.filter((call) => call.url.includes('/ttranslatev3'))).toHaveLength(2);
+    expect(isBingSessionFresh(0, BING_SESSION_TTL_MS - 1)).toBe(true);
+    expect(isBingSessionFresh(0, BING_SESSION_TTL_MS)).toBe(false);
   });
 
-  it('rejects when the auth endpoint fails', async () => {
-    const { fetchImpl } = makeFetch(() => textResponse('oops', 500));
-    await expect(
-      translateBing({ text: 'hello', from: 'auto', to: 'zh-Hans' }, { fetchImpl }),
-    ).rejects.toMatchObject({ code: 'HTTP_ERROR' });
+  it('refreshes the page token and retries once when a translation request fails', async () => {
+    let pageCalls = 0;
+    let postCalls = 0;
+    const calls: CapturedCall[] = [];
+    const fetchImpl: FetchLike = async (url, init) => {
+      calls.push({ url, init });
+      if (url === BING_TRANSLATOR_URL) {
+        pageCalls += 1;
+        return htmlResponse(
+          bingPageHtml(pageCalls === 1 ? 'token-1' : 'token-2'),
+          'https://www.bing.com/translator',
+        );
+      }
+      postCalls += 1;
+      if (postCalls === 1) return jsonResponse({ error: 'expired' }, 401);
+      return jsonResponse([{ translations: [{ text: '配置' }] }]);
+    };
+
+    const result = await translateBing(
+      { text: 'configuration', from: 'auto', to: 'zh-Hans' },
+      { fetchImpl },
+    );
+    expect(result).toBe('配置');
+    expect(pageCalls).toBe(2);
+    expect(postCalls).toBe(2);
+    const secondPostBody = new URLSearchParams(String(calls[3].init?.body));
+    expect(secondPostBody.get('token')).toBe('token-2');
   });
 
-  it('clears the cached token and retries auth after a 401', async () => {
-    const jwt = makeJwt(Math.floor(Date.now() / 1000) + 600);
-    let translateAttempts = 0;
-    const { fetchImpl, calls } = makeFetch((url) => {
-      if (url === BING_AUTH_URL) return textResponse(jwt);
-      translateAttempts += 1;
-      if (translateAttempts === 1) return textResponse('unauthorized', 401);
-      return jsonResponse([{ translations: [{ text: 'ok' }] }]);
-    });
-
+  it('throws after the retry also fails', async () => {
+    let pageCalls = 0;
+    let postCalls = 0;
+    const fetchImpl: FetchLike = async (url) => {
+      if (url === BING_TRANSLATOR_URL) {
+        pageCalls += 1;
+        return htmlResponse(bingPageHtml(), 'https://www.bing.com/translator');
+      }
+      postCalls += 1;
+      return textResponse('bad gateway', 502);
+    };
     await expect(
-      translateBing({ text: 'hello', from: 'auto', to: 'zh-Hans' }, { fetchImpl }),
+      translateBing({ text: 'configuration', from: 'auto', to: 'zh-Hans' }, { fetchImpl }),
     ).rejects.toMatchObject({ code: 'HTTP_ERROR' });
-
-    const result = await translateBing({ text: 'hello', from: 'auto', to: 'zh-Hans' }, { fetchImpl });
-    expect(result).toBe('ok');
-    expect(calls.filter((call) => call.url === BING_AUTH_URL)).toHaveLength(2);
+    expect(pageCalls).toBe(2);
+    expect(postCalls).toBe(2);
   });
 
   it('parses bing responses and rejects malformed ones', () => {
+    expect(() => parseBingTranslatorPage('<html>nope</html>')).toThrow(ProviderError);
     expect(parseBingResponse([{ translations: [{ text: '你好' }] }])).toBe('你好');
     expect(parseBingResponse([{ translations: [{ text: 'a' }] }, { translations: [{ text: 'b' }] }])).toBe(
       'a\nb',
@@ -189,31 +241,15 @@ describe('youdao provider', () => {
     ).rejects.toMatchObject({ code: 'HTTP_ERROR' });
   });
 
-  it('falls back to the Youdao dictionary when the translate endpoint returns an empty result', async () => {
-    const { fetchImpl, calls } = makeFetch((url) => {
-      if (url.startsWith(YOUDAO_DICT_URL)) {
-        return jsonResponse({
-          ec: {
-            word: [
-              {
-                trs: [{ tr: [{ l: { i: ['n. 布局，构造；配置'] } }] }],
-              },
-            ],
-          },
-        });
-      }
-      return jsonResponse({ errorCode: 0, translateResult: [] });
-    });
-
-    const result = await translateYoudao(
-      { text: 'configuration', from: 'auto', to: 'zh-Hans' },
-      { fetchImpl },
+  it('does not fall back to a dictionary when the translate endpoint returns an empty result', async () => {
+    const { fetchImpl, calls } = makeFetch(() =>
+      jsonResponse({ errorCode: 0, translateResult: [] }),
     );
-
-    expect(result).toBe('n. 布局，构造；配置');
-    expect(calls).toHaveLength(2);
+    await expect(
+      translateYoudao({ text: 'configuration', from: 'auto', to: 'zh-Hans' }, { fetchImpl }),
+    ).rejects.toMatchObject({ code: 'EMPTY_RESULT' });
+    expect(calls).toHaveLength(1);
     expect(calls[0].url).toContain('fanyi.youdao.com/translate');
-    expect(calls[1].url).toBe(`${YOUDAO_DICT_URL}?q=configuration`);
   });
 
   it('parses youdao responses and rejects error codes / empty results', () => {
@@ -224,85 +260,6 @@ describe('youdao provider', () => {
     expect(() => parseYoudaoResponse({ errorCode: 0, translateResult: [] })).toThrow(ProviderError);
     expect(() => parseYoudaoResponse({ errorCode: 0, translateResult: 'oops' })).toThrow(ProviderError);
     expect(() => parseYoudaoResponse(null)).toThrow(ProviderError);
-  });
-});
-
-// ---------------------------------------------------------------------------
-// 有道词典
-// ---------------------------------------------------------------------------
-
-describe('youdao dictionary provider', () => {
-  it('parses configuration definitions and phonetics', () => {
-    const data = {
-      ec: {
-        word: [
-          {
-            ukphone: 'kənˌfɪɡəˈreɪʃ(ə)n',
-            usphone: 'kənˌfɪɡjəˈreɪʃ(ə)n',
-            trs: [{ tr: [{ l: { i: ['n. 布局，构造；配置'] } }] }],
-          },
-        ],
-      },
-    };
-
-    expect(parseYoudaoDictResponse(data)).toEqual({
-      translation: 'n. 布局，构造；配置',
-      phoneticUk: 'kənˌfɪɡəˈreɪʃ(ə)n',
-      phoneticUs: 'kənˌfɪɡjəˈreɪʃ(ə)n',
-    });
-    expect(parseYoudaoDictTranslation(data)).toBe('n. 布局，构造；配置');
-  });
-
-  it('joins multiple definition entries with a Chinese semicolon and dedupes them', () => {
-    const data = {
-      ec: {
-        word: [
-          {
-            trs: [
-              { tr: [{ l: { i: ['v. 跑；', ' n. 跑步 '] } }] },
-              { tr: [{ l: { i: ['v. 跑', 'n. 跑步'] } }] },
-            ],
-          },
-        ],
-      },
-    };
-
-    expect(parseYoudaoDictTranslation(data)).toBe('v. 跑；n. 跑步');
-  });
-
-  it('GETs the jsonapi endpoint with an encoded query and returns the definition', async () => {
-    const { fetchImpl, calls } = makeFetch(() =>
-      jsonResponse({
-        ec: {
-          word: [{ trs: [{ tr: [{ l: { i: ['n. 布局，构造；配置'] } }] }] }],
-        },
-      }),
-    );
-
-    const result = await translateYoudaoDict(
-      { text: 'configuration', from: 'auto', to: 'zh-Hans' },
-      { fetchImpl },
-    );
-
-    expect(result).toBe('n. 布局，构造；配置');
-    expect(calls).toHaveLength(1);
-    expect(calls[0].url).toBe(`${YOUDAO_DICT_URL}?q=configuration`);
-    expect(calls[0].init?.method).toBe('GET');
-  });
-
-  it('rejects when the dictionary has no entry or no definitions', () => {
-    expect(() => parseYoudaoDictResponse({})).toThrow(ProviderError);
-    expect(() => parseYoudaoDictResponse({ ec: { word: [] } })).toThrow(ProviderError);
-    expect(() =>
-      parseYoudaoDictResponse({ ec: { word: [{ trs: [{ tr: [{ l: { i: ['  '] } }] }] }] } }),
-    ).toThrow(ProviderError);
-  });
-
-  it('rejects on HTTP errors', async () => {
-    const { fetchImpl } = makeFetch(() => textResponse('bad gateway', 502));
-    await expect(
-      translateYoudaoDict({ text: 'configuration', from: 'auto', to: 'zh-Hans' }, { fetchImpl }),
-    ).rejects.toMatchObject({ code: 'HTTP_ERROR' });
   });
 });
 
