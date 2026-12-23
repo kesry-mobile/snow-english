@@ -217,7 +217,7 @@ class TtsOnlineTest {
         )
         assertEquals(
             "<speak version=\"1.0\" xmlns=\"http://www.w3.org/2001/10/synthesis\" xml:lang=\"en-AU\">" +
-                "<voice name=\"en-AU-NatashaNeural\">G'day</voice></speak>",
+                "<voice name=\"en-AU-NatashaNeural\">G&apos;day</voice></speak>",
             TtsOnline.edgeSsml(OnlineVoice.EDGE_EN_AU_NATASHANEURAL, "G'day"),
         )
     }
