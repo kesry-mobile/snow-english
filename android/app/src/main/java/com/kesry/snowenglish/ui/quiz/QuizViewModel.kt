@@ -3,58 +3,70 @@ package com.kesry.snowenglish.ui.quiz
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.kesry.snowenglish.di.AppContainer
-import com.kesry.snowenglish.domain.model.Word
+import com.kesry.snowenglish.domain.quiz.QuizBuilder
+import com.kesry.snowenglish.domain.quiz.QuizMode
+import com.kesry.snowenglish.domain.quiz.QuizPolicy
+import com.kesry.snowenglish.domain.quiz.QuizQuestion
+import com.kesry.snowenglish.domain.quiz.QuizType
+import com.kesry.snowenglish.domain.quiz.QuizWrong
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
-enum class QuizType { WORD_TO_MEANING, MEANING_TO_WORD, SPELLING, LISTENING }
-
-data class QuizQuestion(
-    val type: QuizType,
-    val word: Word,
-    val prompt: String,
-    val options: List<String>,
-    val correctIndex: Int,
-    val answerText: String,
-)
-
 /**
- * 测验（A-06）：看词选义、看义选词、拼写、听力（TTS）。
- * 题目优先从已学词抽取（不足 4 个时回退到词库全部单词），每套最多 10 题，答错计入当日统计。
+ * 做题（A-06）：选择、默写、填写（例句填空）、听力，以及三种混合。
+ * 题目优先从已学词抽取（不足时回退词库全部单词），每套最多 10 题，答错计入当日统计。
  */
 class QuizViewModel(private val container: AppContainer) : ViewModel() {
     data class UiState(
-        val loading: Boolean = true,
+        val loading: Boolean = false,
+        val mode: QuizMode? = null,
         val questions: List<QuizQuestion> = emptyList(),
         val index: Int = 0,
         val selectedOption: Int? = null,
-        val spellingInput: String = "",
+        val input: String = "",
         val answered: Boolean = false,
         val wasCorrect: Boolean = false,
         val correctCount: Int = 0,
+        val wrongAnswers: List<QuizWrong> = emptyList(),
         val finished: Boolean = false,
         val empty: Boolean = false,
+        val notice: String? = null,
     )
 
     private val _uiState = MutableStateFlow(UiState())
     val uiState: StateFlow<UiState> = _uiState.asStateFlow()
 
-    fun start() {
-        _uiState.value = UiState(loading = true)
+    fun start(mode: QuizMode) {
+        _uiState.value = UiState(loading = true, mode = mode)
         viewModelScope.launch {
             val pool = runCatching {
                 val learned = container.studyRepository.learnedWords(200)
                 if (learned.count { it.meaning.isNotBlank() } >= 4) learned else container.studyRepository.allWords()
             }.getOrElse { emptyList() }
-            val questions = buildQuestions(pool)
+            // 只从候选词里取例句，避免对全词库做查询；选择题干扰项仍从候选池中取。
+            val candidates = pool.shuffled().take(CANDIDATE_LIMIT)
+            val examples = runCatching {
+                candidates.associate { word ->
+                    word.id to container.exampleRepository
+                        .cachedExamples(word.headword, EXAMPLE_LIMIT)
+                        .map { it.text }
+                }
+            }.getOrElse { emptyMap() }
+            val result = QuizBuilder.build(
+                mode = mode,
+                pool = candidates,
+                examples = examples,
+                max = MAX_QUESTIONS,
+            )
             _uiState.update {
                 it.copy(
                     loading = false,
-                    questions = questions,
-                    empty = questions.isEmpty(),
+                    questions = result.questions,
+                    empty = result.questions.isEmpty(),
+                    notice = if (result.fillBlankFallback) "暂无合适例句，填空题已改为默写" else null,
                 )
             }
         }
@@ -71,26 +83,28 @@ class QuizViewModel(private val container: AppContainer) : ViewModel() {
                 answered = true,
                 wasCorrect = correct,
                 correctCount = it.correctCount + if (correct) 1 else 0,
+                wrongAnswers = it.wrongAnswers + if (!correct) listOf(wrongOf(question)) else emptyList(),
             )
         }
         record(correct)
     }
 
-    fun onSpellingChange(value: String) {
+    fun onInputChange(value: String) {
         if (_uiState.value.answered) return
-        _uiState.update { it.copy(spellingInput = value) }
+        _uiState.update { it.copy(input = value) }
     }
 
-    fun submitSpelling() {
+    fun submitInput() {
         val state = _uiState.value
         val question = state.questions.getOrNull(state.index) ?: return
-        if (state.answered || state.spellingInput.isBlank()) return
-        val correct = state.spellingInput.trim().equals(question.answerText.trim(), ignoreCase = true)
+        if (state.answered || state.input.isBlank()) return
+        val correct = QuizPolicy.isCorrect(state.input, question.answerText)
         _uiState.update {
             it.copy(
                 answered = true,
                 wasCorrect = correct,
                 correctCount = it.correctCount + if (correct) 1 else 0,
+                wrongAnswers = it.wrongAnswers + if (!correct) listOf(wrongOf(question)) else emptyList(),
             )
         }
         record(correct)
@@ -107,15 +121,29 @@ class QuizViewModel(private val container: AppContainer) : ViewModel() {
                 it.copy(
                     index = nextIndex,
                     selectedOption = null,
-                    spellingInput = "",
+                    input = "",
                     answered = false,
                     wasCorrect = false,
+                    notice = null,
                 )
             }
         }
     }
 
-    fun restart() = start()
+    fun restart() {
+        _uiState.value.mode?.let { start(it) }
+    }
+
+    /** 回到题型选择页。 */
+    fun chooseMode() {
+        _uiState.value = UiState()
+    }
+
+    private fun wrongOf(question: QuizQuestion): QuizWrong = when (question.type) {
+        QuizType.WORD_TO_MEANING -> QuizWrong(term = question.word.headword, answer = question.answerText)
+        QuizType.MEANING_TO_WORD, QuizType.LISTENING, QuizType.SPELLING, QuizType.FILL_BLANK ->
+            QuizWrong(term = question.word.meaning, answer = question.answerText)
+    }
 
     private fun record(correct: Boolean) {
         viewModelScope.launch {
@@ -123,62 +151,9 @@ class QuizViewModel(private val container: AppContainer) : ViewModel() {
         }
     }
 
-    private fun buildQuestions(pool: List<Word>): List<QuizQuestion> {
-        val words = pool.filter { it.meaning.isNotBlank() && it.headword.isNotBlank() }
-        if (words.size < 4) return emptyList()
-        val types = listOf(
-            QuizType.WORD_TO_MEANING,
-            QuizType.MEANING_TO_WORD,
-            QuizType.SPELLING,
-            QuizType.LISTENING,
-        )
-        val chosen = words.shuffled().take(minOf(MAX_QUESTIONS, words.size))
-        return chosen.mapIndexedNotNull { index, word ->
-            when (val type = types[index % types.size]) {
-                QuizType.WORD_TO_MEANING -> choiceQuestion(type, word, words, prompt = word.headword, optionOf = { it.meaning })
-                QuizType.MEANING_TO_WORD -> choiceQuestion(type, word, words, prompt = word.meaning, optionOf = { it.headword })
-                QuizType.LISTENING -> choiceQuestion(type, word, words, prompt = "听发音，选择正确释义", optionOf = { it.meaning })
-                QuizType.SPELLING -> QuizQuestion(
-                    type = type,
-                    word = word,
-                    prompt = word.meaning,
-                    options = emptyList(),
-                    correctIndex = -1,
-                    answerText = word.headword,
-                )
-            }
-        }
-    }
-
-    private fun choiceQuestion(
-        type: QuizType,
-        word: Word,
-        words: List<Word>,
-        prompt: String,
-        optionOf: (Word) -> String,
-    ): QuizQuestion? {
-        val answer = optionOf(word)
-        val distractors = words.asSequence()
-            .filter { it.id != word.id }
-            .map(optionOf)
-            .filter { it.isNotBlank() && it != answer }
-            .distinct()
-            .shuffled()
-            .take(3)
-            .toList()
-        if (distractors.size < 3) return null
-        val options = (distractors + answer).shuffled()
-        return QuizQuestion(
-            type = type,
-            word = word,
-            prompt = prompt,
-            options = options,
-            correctIndex = options.indexOf(answer),
-            answerText = answer,
-        )
-    }
-
     companion object {
         const val MAX_QUESTIONS = 10
+        private const val CANDIDATE_LIMIT = 20
+        private const val EXAMPLE_LIMIT = 3
     }
 }

@@ -72,7 +72,7 @@ android/
         │   │   │   └── AppViewModel 等
         │   │   └── util/ (TtsManager, DateUtils, Result)
         │   └── res/ (values/strings.xml, themes, mipmap icons, xml/network_security_config.xml)
-        └── test/java/com/kesry/snowenglish/ (SrsSchedulerTest, SyncQueueTest, DateUtilsTest)
+        └── test/java/com/kesry/snowenglish/ (SrsSchedulerTest, SyncQueueTest, DateUtilsTest, QuizPolicyTest)
 ```
 
 ## 4. 页面与导航
@@ -81,7 +81,7 @@ android/
 Login (含服务器地址配置)  ──登录成功──▶  Main (底部导航)
 Main tabs:
   首页 Home       ──▶ StudySession (单词学习/复习) ──▶ SessionResult
-                  ──▶ Quiz (选择题/拼写/听力)
+                  ──▶ QuizMode (选择/默写/填写/综合/听力) ──▶ Quiz
                   ──▶ GrammarList ──▶ GrammarDetail
                   ──▶ Packs (词库下载/选择)
   单词本 Wordbook  ──▶ WordDetail (可选)
@@ -95,7 +95,7 @@ Main tabs:
 - 今日目标进度：`(learned+reviewed)/dailyGoal` 进度条。
 - 今日任务卡片：待复习数、待新学数。
 - 主按钮："开始复习"（有到期词时）/ "开始学习"。
-- 快捷入口：词库、语法、单词本、测验。
+- 快捷入口：词库、语法、单词本、做题。
 
 ### 4.2 学习会话
 
@@ -107,11 +107,18 @@ Main tabs:
 - 每学一个词：更新 `word_progress`，写 `pending_progress`，累计当日统计。
 - 会话结束：显示新学/复习/正确/错误/用时；自动生成/更新当日打卡并加入 `pending_checkin`。
 
-### 4.3 测验
+### 4.3 做题
 
-- 题型：看词选义（4 选 1）、看义选词、拼写（输入）、听力（TTS 朗读选义）。
-- 题目从已学词/当日词中抽取；答错记录到统计。
-- 结果页显示正确率。
+- 入口：首页快捷入口「做题」；先选题型，再开始答题。
+- 题型：
+  - 选择：看词选义 / 看义选词（4 选 1，干扰项来自同批候选词）。
+  - 默写：给中文释义，输入英文单词。
+  - 填写：从单词释义例句或本地例句缓存中取含目标词的句子，整词挖空为 `______`，输入单词补全；无例句时该题回退为默写并提示。
+  - 听力：TTS 朗读单词后选择释义。
+  - 综合：选择 + 默写 + 填写混合出题。
+- 出题：优先已学词（不足 4 个回退全词库），候选 20 个词，每套最多 10 题；同一套题不重复单词。
+- 判定：忽略大小写、首尾空白与首尾标点；空输入不算正确（`QuizPolicy`）。
+- 结果：正确率、错题回顾、再来一次 / 换一种题型；答错计入当日统计，错词在复习时优先出现。
 
 ### 4.4 语法
 

@@ -234,7 +234,7 @@ fun HomeScreen(
                 QuickEntry("复习", Icons.Default.Refresh) { onStartStudy(SessionMode.REVIEW) },
                 QuickEntry("语法", Icons.Default.MenuBook, onOpenGrammar),
                 QuickEntry("单词本", Icons.Default.Bookmarks, onOpenWordbook),
-                QuickEntry("测验", Icons.Default.Quiz, onOpenQuiz),
+                QuickEntry("做题", Icons.Default.Quiz, onOpenQuiz),
                 QuickEntry("统计", Icons.Default.BarChart, onOpenStats),
             )
             entries.chunked(3).forEach { rowEntries ->

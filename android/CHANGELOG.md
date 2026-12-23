@@ -3,6 +3,22 @@
 All notable changes to the Snow English Android app are documented here.
 Format based on [Keep a Changelog](https://keepachangelog.com/); versioning follows [SemVer](https://semver.org/).
 
+## [0.8.0] - 2026-12-23
+
+### Added
+
+- 做题模式选择（v0.8.0）：首页「做题」入口先进入题型选择页，可选 选择 / 默写 / 填写 / 综合 / 听力；综合模式混合选择、默写与填写三种题型。
+- 填写（例句填空，v0.8.0）：从单词释义例句或本地 `/examples` 缓存中取包含目标词的句子，按整词边界挖空为 `______`，用户输入单词补全；无可用例句时该题自动回退为默写并在页面上提示。
+- 做题逻辑抽到 `domain/quiz`：`QuizPolicy`（答案归一化、整词挖空、判定）与 `QuizBuilder`（按模式出题，每套最多 10 题，已学词优先，不足回退全词库），纯 Kotlin 便于单元测试。
+- 答案判定忽略大小写、首尾空白与首尾标点（保留词内连字符/撇号），空输入不算正确；默写与填空共用同一判定。
+- 结果页新增「错题回顾」，逐条显示题目提示与正确答案，并提供「再来一次」「换一种题型」。
+- `QuizPolicyTest` 覆盖挖空/判定/各模式出题/例句回退/题量上限。
+
+### Changed
+
+- 首页快捷入口「测验」更名为「做题」，测验页标题随题型显示。
+- 版本号提升到 0.8.0（versionCode 800）。
+
 ## [0.7.0] - 2026-12-23
 
 ### Added
