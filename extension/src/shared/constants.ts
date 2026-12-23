@@ -7,7 +7,7 @@ import type {
 } from './types';
 
 /** 扩展版本号需与 manifest.json / package.json 保持一致（CI 会校验后两者）。 */
-export const EXTENSION_VERSION = '0.3.3';
+export const EXTENSION_VERSION = '0.3.4';
 
 export const STORAGE_KEYS = {
   settings: 'settings',
@@ -93,7 +93,7 @@ export const TRANSLATE_CACHE_MAX_ENTRIES = 500;
 export const TRANSLATE_CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 
 /** 翻译缓存键版本前缀：升级缓存结构/修正错误译文时递增，旧键不再命中。 */
-export const TRANSLATE_CACHE_VERSION = 'v4';
+export const TRANSLATE_CACHE_VERSION = 'v5';
 
 /** 超过该长度的文本/译文不写入缓存，避免长段落挤占 chrome.storage.local 配额。 */
 export const MAX_CACHEABLE_TEXT_LENGTH = 2000;

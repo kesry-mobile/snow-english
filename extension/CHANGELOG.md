@@ -3,6 +3,19 @@
 All notable changes to the Snow English Chrome extension are documented here.
 Format based on [Keep a Changelog](https://keepachangelog.com/); versioning follows [SemVer](https://semver.org/).
 
+## [0.3.4] - 2026-12-23
+
+### Fixed
+
+- Translation cache entries are now stored by the **actual provider** instead of an `auto` key. The old `auto` cache could keep returning a Chrome fallback result (“组态”/“和”) even after site permissions were granted, so the auto chain never retried Baidu/Bing.
+- Auto mode only trusts the current preferred provider's cache (word: `baiduDict`, sentence: `bing`). If the preferred cache is missing, it requests the preferred provider first; only after that fails does it use fallback provider caches/requests. Explicit provider selection uses that provider's cache.
+- Cache hits now return the actual provider (e.g. “百度词典 · 缓存”), and the cache key always belongs to that provider.
+- Translation cache keys bumped to `v5`; all older `v1`–`v4` entries (including the stale `auto` “组态”/“和” results) are ignored and cleaned on install/startup.
+
+### Changed
+
+- Version bumped to `0.3.4` in `manifest.json` and `package.json` (no new permissions).
+
 ## [0.3.3] - 2026-12-22
 
 ### Added

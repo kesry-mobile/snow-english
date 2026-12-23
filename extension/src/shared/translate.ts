@@ -22,7 +22,8 @@ import { ProviderError } from './types';
  * - 纯函数 + 依赖注入：翻译源以 map 传入，缓存以 accessor 传入，便于单元测试。
  * - auto 顺序：句子/短语 bing → chrome → mymemory；
  *   单个英文单词 → 中文 baiduDict → bing → chrome（跳过 MyMemory）。
- * - 相同 (text, to, provider) 命中缓存（TTL 7 天，最多 500 条）。
+ * - 缓存按实际 provider 存储（不再写 auto 键）；auto 只信任首选 provider 的缓存，
+ *   首选失败后才使用后备 provider 的缓存/请求（TTL 7 天，最多 500 条）。
  * - 长文本（>2000 字符）按段落/句子切分后逐段翻译再拼接。
  */
 
@@ -58,7 +59,7 @@ export interface TranslateDeps {
 
 export interface TranslateResult {
   text: string;
-  /** 实际使用的翻译源；命中缓存时为 null（缓存不记录来源）。 */
+  /** 实际使用的翻译源；命中缓存时为缓存所属 provider。 */
   provider: ProviderId | null;
   /** 请求指定的翻译源（auto 或具体 id）。 */
   requested: ProviderSetting;
@@ -73,8 +74,8 @@ function normalizeForCache(text: string): string {
   return text.replace(/\s+/g, ' ').trim();
 }
 
-/** 缓存键：(版本, provider, to, text)，文本做空白归一化；版本递增可使旧错误缓存失效。 */
-export function translateCacheKey(text: string, to: string, provider: ProviderSetting): string {
+/** 缓存键：(版本, 实际 provider, to, text)，文本做空白归一化；不使用 auto 键。 */
+export function translateCacheKey(text: string, to: string, provider: ProviderId): string {
   return `${TRANSLATE_CACHE_VERSION}\u0000${provider}\u0000${to}\u0000${normalizeForCache(text)}`;
 }
 
@@ -209,10 +210,44 @@ export function splitLongText(text: string, maxLength: number = MAX_TEXT_LENGTH)
   return chunks;
 }
 
+function cacheableText(raw: string, text: string): boolean {
+  return raw.length <= MAX_CACHEABLE_TEXT_LENGTH && text.length <= MAX_CACHEABLE_TEXT_LENGTH;
+}
+
+async function translateWithProvider(
+  id: ProviderId,
+  provider: ProviderFn,
+  raw: string,
+  from: string,
+  to: string,
+  signal: AbortSignal | undefined,
+  cache: CacheAccessor | undefined,
+  key: string,
+): Promise<string> {
+  const chunks = splitLongText(raw, MAX_TEXT_LENGTH);
+  const parts: string[] = [];
+  for (const chunk of chunks) {
+    if (signal?.aborted) throw new ProviderError('ABORTED', '翻译已取消');
+    const translated = await provider({ text: chunk, from, to, signal });
+    const trimmed = (translated ?? '').trim();
+    if (!trimmed) {
+      throw new ProviderError('EMPTY_RESULT', `${id} 返回了空译文`, { provider: id });
+    }
+    parts.push(trimmed);
+  }
+  const text = parts.join('\n');
+  // 长文本不写入缓存，避免长段落译文占满 chrome.storage.local 配额。
+  if (cacheableText(raw, text)) cache?.set(key, text);
+  return text;
+}
+
 /**
  * 翻译入口：按顺序尝试翻译源。
- * - auto：依次回退，全部失败抛出 ALL_PROVIDERS_FAILED（消息中列出每次尝试）；
- * - 指定具体源：失败时保留该源的错误码（例如 Chrome 内置不可用 → PROVIDER_UNAVAILABLE）。
+ * - auto：先查/请求首选 provider；首选失败后才查后备 provider 缓存，再请求后备；
+ *   全部失败抛出 ALL_PROVIDERS_FAILED（消息中列出每次尝试）。
+ * - 指定具体源：只使用该源的缓存/请求，失败时保留该源的错误码
+ *   （例如 Chrome 内置不可用 → PROVIDER_UNAVAILABLE）。
+ * 缓存按实际 provider 存储；auto 不使用 auto 缓存键。
  * 调用方取消（signal.aborted）时不再回退，直接抛出 ABORTED。
  */
 export async function translateText(req: TranslateRequest, deps: TranslateDeps): Promise<TranslateResult> {
@@ -222,48 +257,71 @@ export async function translateText(req: TranslateRequest, deps: TranslateDeps):
   const requested: ProviderSetting = req.provider ?? 'auto';
   const to = req.to ?? DEFAULT_SETTINGS.targetLang;
   const from = req.from ?? 'auto';
-  const key = translateCacheKey(raw, to, requested);
+  const cache = deps.cache;
 
-  const cached = deps.cache?.get(key);
-  if (typeof cached === 'string' && cached.length > 0) {
-    return { text: cached, provider: null, requested, cached: true, key, to, from };
-  }
+  const cachedResult = (id: ProviderId): TranslateResult | null => {
+    const key = translateCacheKey(raw, to, id);
+    const value = cache?.get(key);
+    if (typeof value === 'string' && value.length > 0) {
+      // 命中任意实际 provider 的缓存都返回该 provider 并标记 cached（卡片显示“百度词典 · 缓存”等）。
+      // auto 的前置缓存查找只针对首选 provider；后备缓存仅在首选失败后才会被使用。
+      return { text: value, provider: id, requested, cached: true, key, to, from };
+    }
+    return null;
+  };
 
-  const order: ProviderId[] = requested === 'auto' ? autoProviderOrder(raw, to) : [requested];
   const attempts: string[] = [];
   let lastProviderError: ProviderError | undefined;
 
-  for (const id of order) {
+  const attempt = async (id: ProviderId): Promise<TranslateResult | null> => {
     if (req.signal?.aborted) throw new ProviderError('ABORTED', '翻译已取消');
     const provider = deps.providers[id];
     if (!provider) {
       attempts.push(`${id}: PROVIDER_UNAVAILABLE`);
-      continue;
+      return null;
     }
     try {
-      const chunks = splitLongText(raw, MAX_TEXT_LENGTH);
-      const parts: string[] = [];
-      for (const chunk of chunks) {
-        if (req.signal?.aborted) throw new ProviderError('ABORTED', '翻译已取消');
-        const translated = await provider({ text: chunk, from, to, signal: req.signal });
-        const trimmed = (translated ?? '').trim();
-        if (!trimmed) {
-          throw new ProviderError('EMPTY_RESULT', `${id} 返回了空译文`, { provider: id });
-        }
-        parts.push(trimmed);
-      }
-      const text = parts.join('\n');
-      // 长文本不写入缓存，避免长段落译文占满 chrome.storage.local 配额。
-      if (raw.length <= MAX_CACHEABLE_TEXT_LENGTH && text.length <= MAX_CACHEABLE_TEXT_LENGTH) {
-        deps.cache?.set(key, text);
-      }
+      const key = translateCacheKey(raw, to, id);
+      const text = await translateWithProvider(
+        id,
+        provider,
+        raw,
+        from,
+        to,
+        req.signal,
+        cache,
+        key,
+      );
       return { text, provider: id, requested, cached: false, key, to, from };
     } catch (error) {
       if (req.signal?.aborted) throw new ProviderError('ABORTED', '翻译已取消');
       if (error instanceof ProviderError) lastProviderError = error;
       const message = error instanceof Error ? error.message : String(error);
       attempts.push(`${id}: ${message}`);
+      return null;
     }
+  };
+
+  if (requested === 'auto') {
+    const [preferred, ...fallbacks] = autoProviderOrder(raw, to);
+    if (preferred) {
+      const cached = cachedResult(preferred);
+      if (cached) return cached;
+      const result = await attempt(preferred);
+      if (result) return result;
+    }
+    // 首选没有缓存或请求失败后，才使用后备 provider 的缓存/请求。
+    for (const id of fallbacks) {
+      const cached = cachedResult(id);
+      if (cached) return cached;
+      const result = await attempt(id);
+      if (result) return result;
+    }
+  } else {
+    const cached = cachedResult(requested);
+    if (cached) return cached;
+    const result = await attempt(requested);
+    if (result) return result;
   }
 
   // 指定了具体翻译源时，保留该源的错误码（例如 Chrome 内置不可用 → PROVIDER_UNAVAILABLE）；

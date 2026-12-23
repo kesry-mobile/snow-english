@@ -287,7 +287,7 @@ describe('translate cache', () => {
     expect(first.cached).toBe(false);
     expect(first.provider).toBe('bing');
     expect(second.cached).toBe(true);
-    expect(second.provider).toBeNull();
+    expect(second.provider).toBe('bing');
     expect(second.text).toBe('你好');
     expect(provider).toHaveBeenCalledTimes(1);
     expect(cache.size()).toBe(1);
@@ -318,8 +318,8 @@ describe('translate cache', () => {
   });
 
   it('uses different cache keys for different providers and target languages', () => {
-    expect(translateCacheKey('hello', 'zh-Hans', 'auto')).not.toBe(
-      translateCacheKey('hello', 'zh-Hans', 'bing'),
+    expect(translateCacheKey('hello', 'zh-Hans', 'bing')).not.toBe(
+      translateCacheKey('hello', 'zh-Hans', 'baiduDict'),
     );
     expect(translateCacheKey('hello', 'zh-Hans', 'bing')).not.toBe(
       translateCacheKey('hello', 'ja', 'bing'),
@@ -329,13 +329,137 @@ describe('translate cache', () => {
     );
   });
 
-  it('versions cache keys to v4 and ignores legacy v3 entries', async () => {
-    const key = translateCacheKey('configuration', 'zh-Hans', 'auto');
-    expect(key.startsWith('v4\u0000')).toBe(true);
-    expect(key).not.toBe('v3\u0000auto\u0000zh-Hans\u0000configuration');
+  it('requests the preferred word provider even when only a fallback cache exists', async () => {
+    const now = 1_000_000;
+    const chromeKey = translateCacheKey('configuration', 'zh-Hans', 'chrome');
+    const baiduKey = translateCacheKey('configuration', 'zh-Hans', 'baiduDict');
+    const cache = createMemoryCache({ [chromeKey]: { t: 'Chrome 组态', ts: now } }, () => now);
+    const calls: ProviderId[] = [];
+    const baiduDict = vi.fn<ProviderFn>(async () => {
+      calls.push('baiduDict');
+      return 'n. 配置; 布局，构造';
+    });
+    const chrome = vi.fn<ProviderFn>(async () => {
+      calls.push('chrome');
+      return 'Chrome 组态';
+    });
+
+    const result = await translateText(
+      { text: 'configuration', to: 'zh-Hans' },
+      { providers: { baiduDict, chrome }, cache },
+    );
+
+    expect(result.text).toBe('n. 配置; 布局，构造');
+    expect(result.provider).toBe('baiduDict');
+    expect(result.cached).toBe(false);
+    expect(calls).toEqual(['baiduDict']);
+    expect(chrome).not.toHaveBeenCalled();
+    expect(cache.get(baiduKey)).toBe('n. 配置; 布局，构造');
+    expect(cache.get(chromeKey)).toBe('Chrome 组态');
+  });
+
+  it('returns the preferred provider cache hit without requesting any provider', async () => {
+    const now = 1_000_000;
+    const baiduKey = translateCacheKey('configuration', 'zh-Hans', 'baiduDict');
+    const cache = createMemoryCache(
+      { [baiduKey]: { t: 'n. 配置; 布局，构造', ts: now } },
+      () => now,
+    );
+    const baiduDict = vi.fn<ProviderFn>(async () => 'should not be used');
+    const bing = vi.fn<ProviderFn>(async () => 'should not be used');
+    const chrome = vi.fn<ProviderFn>(async () => 'should not be used');
+
+    const result = await translateText(
+      { text: 'configuration', to: 'zh-Hans' },
+      { providers: { baiduDict, bing, chrome }, cache },
+    );
+
+    expect(result.text).toBe('n. 配置; 布局，构造');
+    expect(result.provider).toBe('baiduDict');
+    expect(result.cached).toBe(true);
+    expect(result.key).toBe(baiduKey);
+    expect(baiduDict).not.toHaveBeenCalled();
+    expect(bing).not.toHaveBeenCalled();
+    expect(chrome).not.toHaveBeenCalled();
+  });
+
+  it('uses a fallback provider cache only after the preferred provider fails', async () => {
+    const now = 1_000_000;
+    const chromeKey = translateCacheKey('configuration', 'zh-Hans', 'chrome');
+    const cache = createMemoryCache({ [chromeKey]: { t: 'Chrome 配置', ts: now } }, () => now);
+    const baiduDict = vi.fn<ProviderFn>(async () => {
+      throw new ProviderError('NETWORK_ERROR', 'baidu down', { provider: 'baiduDict' });
+    });
+    const chrome = vi.fn<ProviderFn>(async () => 'should not be used');
+
+    const result = await translateText(
+      { text: 'configuration', to: 'zh-Hans' },
+      { providers: { baiduDict, chrome }, cache },
+    );
+
+    expect(result.text).toBe('Chrome 配置');
+    expect(result.provider).toBe('chrome');
+    expect(result.cached).toBe(true);
+    expect(result.key).toBe(chromeKey);
+    expect(baiduDict).toHaveBeenCalledTimes(1);
+    expect(chrome).not.toHaveBeenCalled();
+  });
+
+  it('uses bing before a cached chrome fallback for sentences', async () => {
+    const now = 1_000_000;
+    const chromeKey = translateCacheKey('Hello world.', 'zh-Hans', 'chrome');
+    const bingKey = translateCacheKey('Hello world.', 'zh-Hans', 'bing');
+    const cache = createMemoryCache({ [chromeKey]: { t: 'Chrome 你好世界', ts: now } }, () => now);
+    const bing = vi.fn<ProviderFn>(async () => '你好世界');
+    const chrome = vi.fn<ProviderFn>(async () => 'should not be used');
+
+    const result = await translateText(
+      { text: 'Hello world.', to: 'zh-Hans' },
+      { providers: { bing, chrome }, cache },
+    );
+
+    expect(result.text).toBe('你好世界');
+    expect(result.provider).toBe('bing');
+    expect(result.cached).toBe(false);
+    expect(bing).toHaveBeenCalledTimes(1);
+    expect(chrome).not.toHaveBeenCalled();
+    expect(cache.get(bingKey)).toBe('你好世界');
+  });
+
+  it('uses only the explicit provider cache', async () => {
+    const now = 1_000_000;
+    const baiduKey = translateCacheKey('configuration', 'zh-Hans', 'baiduDict');
+    const bingKey = translateCacheKey('configuration', 'zh-Hans', 'bing');
+    const cache = createMemoryCache(
+      {
+        [baiduKey]: { t: '百度缓存', ts: now },
+        [bingKey]: { t: '必应缓存', ts: now },
+      },
+      () => now,
+    );
+    const baiduDict = vi.fn<ProviderFn>(async () => 'should not be used');
+    const bing = vi.fn<ProviderFn>(async () => 'should not be used');
+
+    const result = await translateText(
+      { text: 'configuration', to: 'zh-Hans', provider: 'bing' },
+      { providers: { baiduDict, bing }, cache },
+    );
+
+    expect(result.text).toBe('必应缓存');
+    expect(result.provider).toBe('bing');
+    expect(result.cached).toBe(true);
+    expect(result.key).toBe(bingKey);
+    expect(baiduDict).not.toHaveBeenCalled();
+    expect(bing).not.toHaveBeenCalled();
+  });
+
+  it('versions cache keys to v5 and ignores legacy v4 auto entries', async () => {
+    const key = translateCacheKey('configuration', 'zh-Hans', 'baiduDict');
+    expect(key.startsWith('v5\u0000')).toBe(true);
+    expect(key).not.toBe('v4\u0000auto\u0000zh-Hans\u0000configuration');
 
     const now = 1_000_000;
-    const legacyKey = 'v3\u0000auto\u0000zh-Hans\u0000configuration';
+    const legacyKey = 'v4\u0000auto\u0000zh-Hans\u0000configuration';
     const cache = createMemoryCache(
       { [legacyKey]: { t: '组态', ts: now } },
       () => now,

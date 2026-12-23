@@ -228,4 +228,4 @@ type Message =
 - **百度词典（单词优先）**：`GET https://fanyi.baidu.com/sug?kw=<word>`，解析 `{errno:0,data:[{k,v}]}`，优先选 `k` 与查询词忽略大小写完全匹配的条目，否则第一条；返回 `v` 多语境释义（`configuration` → `n. 配置; 布局，构造; [化]...; [物]位形，组态`）。仅用于中文目标；短语无词条时回退下一源。
 - **Bing 免费网页版**：`GET https://www.bing.com/translator` 取最终 origin 并解析 `IG`/`data-iid`/`params_AbusePreventionHelper`，`POST {origin}/ttranslatev3?...`；页面 token 缓存约 10 分钟，失败/过期重拉重试一次；用于短语/句子（如 `XML configuration` → `XML 配置`）。
 - **自动链**：单词 `baiduDict → bing → chrome`（跳过 MyMemory）；句子/短语 `bing → chrome → mymemory`。**完全移除有道 provider**（不再请求任何有道域名），消除 CORS 控制台报错。
-- **缓存**：缓存键版本升 `v4`（旧 v1/v2/v3 的“和/组态”等不再命中）；读取/清理兼容旧键，安装/启动时清理旧缓存。
+- **缓存（v0.3.4）**：缓存键版本升 `v5`，并按**实际 provider** 存储，不再生成 `auto` 键；auto 模式只信任当前首选 provider（单词百度词典、句子必应）的缓存，首选无缓存时先请求首选，首选失败后才使用后备 provider 的缓存/请求；缓存命中返回实际 provider（卡片显示“百度词典 · 缓存”等）。旧 v1–v4（尤其 `auto` 的“和/组态”）不再命中并在安装/启动/写入时清理。

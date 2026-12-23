@@ -242,7 +242,7 @@ export async function getTranslateCache(): Promise<TranslateCache> {
   const cache: TranslateCache = {};
   const prefix = `${TRANSLATE_CACHE_VERSION}\u0000`;
   for (const [key, entry] of Object.entries(raw as Record<string, unknown>)) {
-    // 旧版本缓存键（v2 之前）不再命中，等待 cleanupLegacyTranslateCache / 下次写入时清理。
+    // 旧版本缓存键（v1-v4）不再命中，等待 cleanupLegacyTranslateCache / 下次写入时清理。
     if (!key.startsWith(prefix)) continue;
     if (!entry || typeof entry !== 'object') continue;
     const { t, ts } = entry as { t?: unknown; ts?: unknown };
@@ -271,7 +271,7 @@ export async function mergeTranslateCacheEntry(key: string, value: string): Prom
   await run;
 }
 
-/** 清理旧版本（v2 之前）的翻译缓存条目；扩展升级/启动时调用。 */
+/** 清理旧版本（v1-v4）的翻译缓存条目；扩展升级/启动时调用。 */
 export async function cleanupLegacyTranslateCache(): Promise<void> {
   const run = cacheLock.then(async () => {
     const raw = await readKey<unknown>(STORAGE_KEYS.translateCache);
