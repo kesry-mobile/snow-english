@@ -146,18 +146,20 @@ class QuizPolicyTest {
     }
 
     @Test
-    fun build_fillBlankMode_usesCachedExampleWhenDefinitionHasNone() {
+    fun build_fillBlankMode_usesCachedExampleAndFallsBackForWordWithoutExample() {
         val words = listOf(word(1, "abandon", "放弃"), word(2, "benefit", "益处"))
         val result = QuizBuilder.build(
             mode = QuizMode.FILL_BLANK,
             pool = words,
             examples = mapOf(1L to listOf("They had to abandon the plan.")),
         )
-        assertFalse(result.fillBlankFallback)
+        assertTrue(result.fillBlankFallback)
         assertEquals(2, result.questions.size)
         val filled = result.questions.first { it.word.id == 1L }
         assertEquals(QuizType.FILL_BLANK, filled.type)
         assertEquals("They had to ______ the plan.", filled.prompt)
+        val fallback = result.questions.first { it.word.id == 2L }
+        assertEquals(QuizType.SPELLING, fallback.type)
     }
 
     @Test
