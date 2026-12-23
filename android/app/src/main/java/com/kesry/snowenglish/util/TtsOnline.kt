@@ -2,12 +2,18 @@ package com.kesry.snowenglish.util
 
 import java.net.URLEncoder
 import java.security.MessageDigest
+import java.time.Instant
+import java.time.ZoneOffset
+import java.time.format.DateTimeFormatter
+import java.util.Locale
+import java.util.UUID
 
 /**
- * v0.5.0：TTS 音色与在线发音的纯逻辑（不依赖 Android API，便于 JVM 单测）。
+ * v0.6.0：TTS 音色与在线发音的纯逻辑（不依赖 Android API，便于 JVM 单测）。
  *
- * 包含：发声方式 / 在线音色 / 可选系统音色的数据模型，免费在线 TTS 的 URL 构造、
- * 缓存键（SHA-256）与缓存清理策略、在线/系统回退判定。TtsManager 与设置页共用同一套规则。
+ * 包含：发声方式 / 在线音色 / 可选系统音色的数据模型，Edge（微软神经语音）、有道、百度
+ * 在线 TTS 的 URL / SSML / token 构造，缓存键（SHA-256）与缓存清理策略、在线/系统回退判定。
+ * TtsManager 与设置页共用同一套规则。
  */
 enum class TtsMode(val wire: String) {
     /** 在线优先，失败回退系统（默认）。 */
@@ -26,23 +32,50 @@ enum class TtsMode(val wire: String) {
     }
 }
 
-/** 免费在线 TTS 音色（有道美音 / 有道英音 / 百度）。 */
+/**
+ * 免费/免密在线 TTS 音色。
+ *
+ * Edge 音色来自微软神经语音（支持男声/女声），通过 WebSocket 合成；
+ * 有道/百度为备用 HTTP 音源。
+ */
 enum class OnlineVoice(
     val wire: String,
     val label: String,
     val provider: String,
+    /** Edge 神经语音名称（如 en-US-JennyNeural）；非 Edge 音色为空。 */
+    val synthVoice: String = "",
+    /** Edge SSML 的语言地区（如 en-US）；非 Edge 音色为空。 */
+    val localeTag: String = "",
 ) {
+    EDGE_US_FEMALE("edge_us_female", "Edge 美音女声", "edge", "en-US-JennyNeural", "en-US"),
+    EDGE_US_MALE("edge_us_male", "Edge 美音男声", "edge", "en-US-GuyNeural", "en-US"),
+    EDGE_GB_FEMALE("edge_gb_female", "Edge 英音女声", "edge", "en-GB-SoniaNeural", "en-GB"),
+    EDGE_GB_MALE("edge_gb_male", "Edge 英音男声", "edge", "en-GB-RyanNeural", "en-GB"),
     YOUDAO_US("youdao_us", "有道美音", "youdao"),
     YOUDAO_UK("youdao_uk", "有道英音", "youdao"),
     BAIDU("baidu", "百度", "baidu"),
     ;
 
-    companion object {
-        fun parse(raw: String?): OnlineVoice =
-            OnlineVoice.entries.firstOrNull { it.wire == raw?.trim()?.lowercase() } ?: YOUDAO_US
+    /** 是否走 Edge WebSocket 合成。 */
+    val isEdge: Boolean get() = provider == PROVIDER_EDGE
 
-        /** 设置页的显示顺序。 */
-        val selectable: List<OnlineVoice> get() = OnlineVoice.entries.toList()
+    companion object {
+        const val PROVIDER_EDGE: String = "edge"
+
+        fun parse(raw: String?): OnlineVoice =
+            OnlineVoice.entries.firstOrNull { it.wire == raw?.trim()?.lowercase() } ?: EDGE_US_FEMALE
+
+        /** 设置页在线音色列表（Edge 男女声优先，其后是有道/百度）。 */
+        val selectable: List<OnlineVoice>
+            get() = listOf(
+                EDGE_US_FEMALE,
+                EDGE_US_MALE,
+                EDGE_GB_FEMALE,
+                EDGE_GB_MALE,
+                YOUDAO_US,
+                YOUDAO_UK,
+                BAIDU,
+            )
     }
 }
 
@@ -77,24 +110,65 @@ object TtsOnline {
     /** 单次在线音频下载上限（5 MB，避免错误页/异常响应写满缓存目录）。 */
     const val MAX_AUDIO_BYTES: Long = 5L * 1024L * 1024L
 
+    // ---------------------------------------------------------------- Edge TTS 常量
+
+    /** Edge TTS WebSocket 地址前缀（v1 端点，Sec-MS-GEC v1 token）。 */
+    const val EDGE_WSS_BASE: String =
+        "wss://api.msedgeservices.com/tts/cognitiveservices/websocket/v1"
+
+    /** Edge TTS 的 Ocp-Apim-Subscription-Key。 */
+    const val EDGE_SUBSCRIPTION_KEY: String = "6A5AA1D4EAFF4E9FB37E23D68491D6F4"
+
+    /** Sec-MS-GEC v1 token 签名时拼接的 TRUSTED_CLIENT_TOKEN。 */
+    const val EDGE_TRUSTED_CLIENT_TOKEN: String = "6A5AA1D4EAFF4E9FB37E23D68491D6F4"
+
+    /** Sec-MS-GEC-Version 参数值。 */
+    const val EDGE_TOKEN_VERSION: String = "1-143.0.3650.75"
+
+    /** Edge 扩展来源（请求头 Origin）。 */
+    const val EDGE_ORIGIN: String = "chrome-extension://jdiccldimpdaibmpdkjnbmckianbfold"
+
+    /** Edge 浏览器 UA（部分端点会校验）。 */
+    const val EDGE_USER_AGENT: String =
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 " +
+            "(KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36 Edg/143.0.3650.75"
+
+    /** Edge 输出音频格式（MP3，可由 MediaPlayer 直接播放）。 */
+    const val EDGE_OUTPUT_FORMAT: String = "audio-24khz-48kbitrate-mono-mp3"
+
+    /** Edge WebSocket 合成超时（毫秒）。 */
+    const val EDGE_TIMEOUT_MS: Long = 15_000L
+
+    private const val WINDOWS_EPOCH_OFFSET_SECONDS: Long = 11_644_473_600L
+    private const val EDGE_TOKEN_STEP_SECONDS: Long = 300L
+    private const val TICKS_PER_SECOND: Long = 10_000_000L
+
     private const val YOUDAO_BASE = "https://dict.youdao.com/dictvoice"
     private const val BAIDU_BASE = "https://fanyi.baidu.com/gettts"
     private const val USER_AGENT =
-        "Mozilla/5.0 (Linux; Android) AppleWebKit/537.36 (KHTML, like Gecko) SnowEnglish/0.5"
+        "Mozilla/5.0 (Linux; Android) AppleWebKit/537.36 (KHTML, like Gecko) SnowEnglish/0.6"
 
-    /** 请求头 User-Agent（部分免费端点对空 UA 返回错误页）。 */
+    private val EDGE_TIMESTAMP_FORMATTER: DateTimeFormatter = DateTimeFormatter
+        .ofPattern("EEE MMM dd yyyy HH:mm:ss 'GMT+0000 (Coordinated Universal Time)'", Locale.US)
+        .withZone(ZoneOffset.UTC)
+
+    /** 有道/百度请求头 User-Agent。 */
     fun userAgent(): String = USER_AGENT
+
+    // ---------------------------------------------------------------- 有道 / 百度
 
     /**
      * 构造免费在线 TTS 的 GET URL（已实测返回 200 audio/mpeg）。
      * 有道：`?audio=<encoded>&type=2` 美音 / `type=1` 英音；百度：`?lan=en&text=<encoded>&spd=3&source=web`。
      */
     fun buildUrl(voice: OnlineVoice, text: String): String {
+        require(!voice.isEdge) { "Edge 音色请使用 edgeWssUrl" }
         val encoded = encode(text)
         return when (voice) {
             OnlineVoice.YOUDAO_US -> "$YOUDAO_BASE?audio=$encoded&type=2"
             OnlineVoice.YOUDAO_UK -> "$YOUDAO_BASE?audio=$encoded&type=1"
             OnlineVoice.BAIDU -> "$BAIDU_BASE?lan=en&text=$encoded&spd=3&source=web"
+            else -> error("unsupported online voice: ${voice.wire}")
         }
     }
 
@@ -103,6 +177,113 @@ object TtsOnline {
      */
     fun encode(text: String): String =
         URLEncoder.encode(text, "UTF-8").replace("+", "%20")
+
+    // ---------------------------------------------------------------- Edge TTS
+
+    /**
+     * Sec-MS-GEC v1 token：
+     * Windows file time = floor(now) + 11644473600，向下取整到 300 秒，乘 10,000,000，
+     * 拼上 TRUSTED_CLIENT_TOKEN 后取 SHA-256 十六进制大写。
+     */
+    fun edgeV1Token(nowSeconds: Long): String {
+        val windowsSeconds = nowSeconds + WINDOWS_EPOCH_OFFSET_SECONDS
+        val roundedSeconds = Math.floorDiv(windowsSeconds, EDGE_TOKEN_STEP_SECONDS) *
+            EDGE_TOKEN_STEP_SECONDS
+        val fileTime = roundedSeconds * TICKS_PER_SECOND
+        return sha256Upper("$fileTime$EDGE_TRUSTED_CLIENT_TOKEN")
+    }
+
+    /** Edge WebSocket 合成地址（含订阅密钥与 Sec-MS-GEC token）。 */
+    fun edgeWssUrl(voice: OnlineVoice, nowSeconds: Long): String {
+        require(voice.isEdge) { "not an Edge voice: ${voice.wire}" }
+        return buildString {
+            append(EDGE_WSS_BASE)
+            append("?Ocp-Apim-Subscription-Key=")
+            append(EDGE_SUBSCRIPTION_KEY)
+            append("&Sec-MS-GEC=")
+            append(edgeV1Token(nowSeconds))
+            append("&Sec-MS-GEC-Version=")
+            append(EDGE_TOKEN_VERSION)
+        }
+    }
+
+    /** Edge 语音合成 SSML（文本做 XML 转义）。 */
+    fun edgeSsml(voice: OnlineVoice, text: String): String {
+        require(voice.isEdge) { "not an Edge voice: ${voice.wire}" }
+        return "<speak version=\"1.0\" xmlns=\"http://www.w3.org/2001/10/synthesis\" " +
+            "xml:lang=\"${voice.localeTag}\"><voice name=\"${voice.synthVoice}\">" +
+            xmlEscape(text) + "</voice></speak>"
+    }
+
+    /** XML 文本转义（& < > " '）。 */
+    fun xmlEscape(text: String): String = buildString(text.length + 16) {
+        for (ch in text) {
+            when (ch) {
+                '&' -> append("&amp;")
+                '<' -> append("&lt;")
+                '>' -> append("&gt;")
+                '"' -> append("&quot;")
+                '\'' -> append("&apos;")
+                else -> append(ch)
+            }
+        }
+    }
+
+    /** Edge speech.config 文本帧内容（JSON）。 */
+    fun edgeSpeechConfig(): String =
+        "{\"context\":{\"synthesis\":{\"audio\":{\"metadataoptions\":{" +
+            "\"sentenceBoundaryEnabled\":\"false\",\"wordBoundaryEnabled\":\"false\"}," +
+            "\"outputFormat\":\"$EDGE_OUTPUT_FORMAT\"}}}}"
+
+    /** Edge speech.config 帧：X-Timestamp + Content-Type + Path:speech.config + JSON。 */
+    fun edgeSpeechConfigFrame(nowSeconds: Long): String =
+        "X-Timestamp:${edgeTimestamp(nowSeconds)}\r\n" +
+            "Content-Type:application/json; charset=utf-8\r\n" +
+            "Path:speech.config\r\n\r\n" +
+            edgeSpeechConfig()
+
+    /** Edge SSML 帧：X-RequestId + Content-Type + X-Timestamp + Path:ssml + SSML。 */
+    fun edgeSsmlFrame(
+        requestId: String,
+        voice: OnlineVoice,
+        text: String,
+        nowSeconds: Long,
+    ): String =
+        "X-RequestId:$requestId\r\n" +
+            "Content-Type:application/ssml+xml\r\n" +
+            "X-Timestamp:${edgeTimestamp(nowSeconds)}Z\r\n" +
+            "Path:ssml\r\n\r\n" +
+            edgeSsml(voice, text)
+
+    /** Edge 帧时间戳（RFC1123 样式，UTC）。 */
+    fun edgeTimestamp(nowSeconds: Long): String =
+        EDGE_TIMESTAMP_FORMATTER.format(Instant.ofEpochSecond(nowSeconds))
+
+    /** 新的 X-RequestId（32 位小写十六进制，与 edge-tts 的 uuid4().hex 一致）。 */
+    fun edgeRequestId(): String = UUID.randomUUID().toString().replace("-", "")
+
+    /** Edge 二进制帧解析结果：Path 与音频 payload。 */
+    data class EdgeFrame(val path: String, val payload: ByteArray)
+
+    /**
+     * 解析 Edge WebSocket 二进制帧：前 2 字节为大端 header 长度，随后是 UTF-8 header
+     * （含 `Path:audio` / `Path:turn.end`），剩余字节为 payload。
+     */
+    fun parseEdgeFrame(bytes: ByteArray): EdgeFrame? {
+        if (bytes.size < 2) return null
+        val headerLength = ((bytes[0].toInt() and 0xFF) shl 8) or (bytes[1].toInt() and 0xFF)
+        if (headerLength <= 0 || 2 + headerLength > bytes.size) return null
+        val header = String(bytes, 2, headerLength, Charsets.UTF_8)
+        val path = header.lineSequence()
+            .firstOrNull { it.startsWith("Path:", ignoreCase = true) }
+            ?.substringAfter(':')
+            ?.trim()
+            .orEmpty()
+        if (path.isEmpty()) return null
+        return EdgeFrame(path, bytes.copyOfRange(2 + headerLength, bytes.size))
+    }
+
+    // ---------------------------------------------------------------- 缓存与回退
 
     /** 缓存文件名：SHA-256(provider|voice|text)（十六进制小写，不含路径分隔符）。 */
     fun cacheKey(voice: OnlineVoice, text: String): String =
@@ -151,6 +332,14 @@ object TtsOnline {
 
     private fun sha256(value: String): String {
         val digest = MessageDigest.getInstance("SHA-256").digest(value.toByteArray(Charsets.UTF_8))
+        return hex(digest)
+    }
+
+    private fun sha256Upper(value: String): String =
+        hex(MessageDigest.getInstance("SHA-256").digest(value.toByteArray(Charsets.UTF_8)))
+            .uppercase(Locale.US)
+
+    private fun hex(digest: ByteArray): String {
         val builder = StringBuilder(digest.size * 2)
         for (byte in digest) {
             val asInt = byte.toInt() and 0xFF

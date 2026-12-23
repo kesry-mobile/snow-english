@@ -38,7 +38,7 @@ sealed interface UpdateUiState {
     data class Failed(val message: String) : UpdateUiState
 }
 
-/** 设置页（A-11，v0.5.0）：服务器地址、每日目标、TTS 发声方式/音色/语速/音调、立即同步、退出登录、关于。 */
+/** 设置页（A-11，v0.6.0）：服务器地址、每日目标、TTS 发声方式/在线音色/系统音色/语速/音调、立即同步、退出登录、关于。 */
 class SettingsViewModel(private val container: AppContainer) : ViewModel() {
     data class UiState(
         val serverUrl: String = "",
@@ -48,7 +48,7 @@ class SettingsViewModel(private val container: AppContainer) : ViewModel() {
         val ttsRate: Float = 1.0f,
         val ttsPitch: Float = 1.0f,
         val ttsMode: TtsMode = TtsMode.AUTO,
-        val ttsOnlineVoice: OnlineVoice = OnlineVoice.YOUDAO_US,
+        val ttsOnlineVoice: OnlineVoice = OnlineVoice.EDGE_US_FEMALE,
         val ttsSystemVoice: String = "",
         val ttsSystemVoices: List<SystemVoiceOption> = emptyList(),
         val ttsVoicesLoading: Boolean = false,

@@ -31,7 +31,7 @@ data class AppPrefs(
     val ttsRate: Float = 1.0f,
     val ttsPitch: Float = 1.0f,
     val ttsMode: TtsMode = TtsMode.AUTO,
-    val ttsOnlineVoice: OnlineVoice = OnlineVoice.YOUDAO_US,
+    val ttsOnlineVoice: OnlineVoice = OnlineVoice.EDGE_US_FEMALE,
     val ttsSystemVoice: String = "",
     val currentPack: String = "",
 ) {

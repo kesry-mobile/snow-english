@@ -5,6 +5,7 @@ import com.kesry.snowenglish.util.SystemVoiceOption
 import com.kesry.snowenglish.util.TtsMode
 import com.kesry.snowenglish.util.TtsOnline
 import com.kesry.snowenglish.util.TtsPolicy
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -149,11 +150,142 @@ class TtsOnlineTest {
         assertEquals(TtsMode.AUTO, TtsMode.parse("bogus"))
         assertEquals(TtsMode.ONLINE, TtsMode.parse(" Online "))
         assertEquals(TtsMode.SYSTEM, TtsMode.parse("system"))
-        assertEquals(OnlineVoice.YOUDAO_US, OnlineVoice.parse(null))
-        assertEquals(OnlineVoice.YOUDAO_US, OnlineVoice.parse("nope"))
+        assertEquals(OnlineVoice.EDGE_US_FEMALE, OnlineVoice.parse(null))
+        assertEquals(OnlineVoice.EDGE_US_FEMALE, OnlineVoice.parse("nope"))
+        assertEquals(OnlineVoice.YOUDAO_US, OnlineVoice.parse("youdao_us"))
         assertEquals(OnlineVoice.YOUDAO_UK, OnlineVoice.parse("youdao_uk"))
         assertEquals(OnlineVoice.BAIDU, OnlineVoice.parse("BAIDU"))
-        assertEquals(3, OnlineVoice.selectable.size)
+        assertEquals(OnlineVoice.EDGE_US_MALE, OnlineVoice.parse("edge_us_male"))
+        assertEquals(7, OnlineVoice.selectable.size)
+        assertEquals(OnlineVoice.EDGE_US_FEMALE, OnlineVoice.selectable.first())
+    }
+
+    // ------------------------------------------------------------ Edge TTS
+
+    @Test
+    fun edgeV1Token_matchesKnownVectors() {
+        assertEquals(
+            "42301B335578FEFDAE2637DED1ABD614505D432559EC08032B82048483726AFF",
+            TtsOnline.edgeV1Token(1700000000L),
+        )
+        assertEquals(
+            "ACD028435378CF0910D4DCF61563A13B8EC9FDA22753BDC061C26CD0AEEDB0E6",
+            TtsOnline.edgeV1Token(1766476800L),
+        )
+    }
+
+    @Test
+    fun edgeV1Token_floorsToFiveMinuteWindow() {
+        // 11644473600 能被 300 整除，因此 0..299 秒落在同一 token 窗口
+        val first = TtsOnline.edgeV1Token(0L)
+        assertEquals(first, TtsOnline.edgeV1Token(299L))
+        assertTrue(first != TtsOnline.edgeV1Token(300L))
+        assertEquals(64, first.length)
+        assertTrue(first.all { it.isDigit() || it in 'A'..'F' })
+    }
+
+    @Test
+    fun edgeWssUrl_containsKeyTokenAndVersion() {
+        val url = TtsOnline.edgeWssUrl(OnlineVoice.EDGE_US_FEMALE, 1700000000L)
+        assertTrue(url.startsWith(TtsOnline.EDGE_WSS_BASE + "?"))
+        assertTrue(url.contains("Ocp-Apim-Subscription-Key=" + TtsOnline.EDGE_SUBSCRIPTION_KEY))
+        assertTrue(url.contains("Sec-MS-GEC=42301B335578FEFDAE2637DED1ABD614505D432559EC08032B82048483726AFF"))
+        assertTrue(url.endsWith("&Sec-MS-GEC-Version=" + TtsOnline.EDGE_TOKEN_VERSION))
+    }
+
+    @Test
+    fun edgeVoiceMapping_coversFourNeuralVoices() {
+        assertEquals("en-US-JennyNeural", OnlineVoice.EDGE_US_FEMALE.synthVoice)
+        assertEquals("en-US-GuyNeural", OnlineVoice.EDGE_US_MALE.synthVoice)
+        assertEquals("en-GB-SoniaNeural", OnlineVoice.EDGE_GB_FEMALE.synthVoice)
+        assertEquals("en-GB-RyanNeural", OnlineVoice.EDGE_GB_MALE.synthVoice)
+        assertEquals("en-US", OnlineVoice.EDGE_US_MALE.localeTag)
+        assertEquals("en-GB", OnlineVoice.EDGE_GB_MALE.localeTag)
+        assertTrue(OnlineVoice.EDGE_US_FEMALE.isEdge)
+        assertFalse(OnlineVoice.YOUDAO_US.isEdge)
+        assertFalse(OnlineVoice.BAIDU.isEdge)
+    }
+
+    @Test
+    fun edgeSsml_containsVoiceAndEscapedText() {
+        assertEquals(
+            "<speak version=\"1.0\" xmlns=\"http://www.w3.org/2001/10/synthesis\" xml:lang=\"en-US\">" +
+                "<voice name=\"en-US-GuyNeural\">Tom &amp; Jerry</voice></speak>",
+            TtsOnline.edgeSsml(OnlineVoice.EDGE_US_MALE, "Tom & Jerry"),
+        )
+        assertEquals(
+            "<speak version=\"1.0\" xmlns=\"http://www.w3.org/2001/10/synthesis\" xml:lang=\"en-GB\">" +
+                "<voice name=\"en-GB-SoniaNeural\">a &lt;b&gt; &quot;c&quot; &apos;d&apos;</voice></speak>",
+            TtsOnline.edgeSsml(OnlineVoice.EDGE_GB_FEMALE, "a <b> \"c\" 'd'"),
+        )
+        assertEquals("&amp;&lt;&gt;&quot;&apos;", TtsOnline.xmlEscape("&<>\"'"))
+    }
+
+    @Test
+    fun edgeFrames_haveRequiredHeaders() {
+        val configFrame = TtsOnline.edgeSpeechConfigFrame(1700000000L)
+        assertTrue(configFrame.startsWith("X-Timestamp:Tue Nov 14 2023 22:13:20 GMT+0000 (Coordinated Universal Time)\r\n"))
+        assertTrue(configFrame.contains("Content-Type:application/json; charset=utf-8"))
+        assertTrue(configFrame.contains("Path:speech.config"))
+        assertTrue(configFrame.contains("\"outputFormat\":\"audio-24khz-48kbitrate-mono-mp3\""))
+
+        val requestId = "0123456789abcdef0123456789abcdef"
+        val ssmlFrame = TtsOnline.edgeSsmlFrame(requestId, OnlineVoice.EDGE_US_MALE, "hello", 1700000000L)
+        assertTrue(ssmlFrame.startsWith("X-RequestId:$requestId\r\n"))
+        assertTrue(ssmlFrame.contains("Path:ssml"))
+        assertTrue(ssmlFrame.contains("X-Timestamp:Tue Nov 14 2023 22:13:20 GMT+0000 (Coordinated Universal Time)Z"))
+        assertTrue(ssmlFrame.endsWith(TtsOnline.edgeSsml(OnlineVoice.EDGE_US_MALE, "hello")))
+    }
+
+    @Test
+    fun parseEdgeFrame_readsHeaderAndPayload() {
+        val header = "Path:audio\r\nX-RequestId:abc"
+        val payload = byteArrayOf(0xFF.toByte(), 0xFB.toByte(), 0x90.toByte(), 0x00)
+        val frameBytes = edgeFrameBytes(header, payload)
+        val frame = TtsOnline.parseEdgeFrame(frameBytes)
+        assertEquals("audio", frame?.path)
+        assertTrue(frame != null)
+        assertArrayEquals(payload, frame!!.payload)
+    }
+
+    @Test
+    fun parseEdgeFrame_readsTurnEndAndRejectsMalformed() {
+        val turnEnd = TtsOnline.parseEdgeFrame(edgeFrameBytes("Path:turn.end", ByteArray(0)))
+        assertEquals("turn.end", turnEnd?.path)
+        assertTrue(turnEnd != null)
+        assertEquals(0, turnEnd!!.payload.size)
+
+        assertNull(TtsOnline.parseEdgeFrame(ByteArray(1)))
+        // header 长度超出实际字节
+        assertNull(TtsOnline.parseEdgeFrame(byteArrayOf(0x00, 0x10, 0x41)))
+        // 没有 Path 头
+        assertNull(TtsOnline.parseEdgeFrame(edgeFrameBytes("Content-Type:text/plain", ByteArray(0))))
+    }
+
+    @Test
+    fun edgeCacheKey_differsFromOtherProvidersAndVoices() {
+        assertEquals(
+            "8ab0d382f6cb44fc8308600e7a92b0dd11334b9b90a74b437c714683fa9bc7e8",
+            TtsOnline.cacheKey(OnlineVoice.EDGE_US_FEMALE, "hello"),
+        )
+        assertTrue(
+            TtsOnline.cacheKey(OnlineVoice.EDGE_US_FEMALE, "hello") !=
+                TtsOnline.cacheKey(OnlineVoice.EDGE_US_MALE, "hello"),
+        )
+        assertTrue(
+            TtsOnline.cacheKey(OnlineVoice.EDGE_US_FEMALE, "hello") !=
+                TtsOnline.cacheKey(OnlineVoice.YOUDAO_US, "hello"),
+        )
+    }
+
+    private fun edgeFrameBytes(header: String, payload: ByteArray): ByteArray {
+        val headerBytes = header.toByteArray(Charsets.UTF_8)
+        val bytes = ByteArray(2 + headerBytes.size + payload.size)
+        bytes[0] = ((headerBytes.size shr 8) and 0xFF).toByte()
+        bytes[1] = (headerBytes.size and 0xFF).toByte()
+        headerBytes.copyInto(bytes, 2)
+        payload.copyInto(bytes, 2 + headerBytes.size)
+        return bytes
     }
 
     // ------------------------------------------------------------ 系统音色挑选

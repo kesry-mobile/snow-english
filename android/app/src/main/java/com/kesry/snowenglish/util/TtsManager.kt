@@ -16,13 +16,19 @@ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
+import okhttp3.WebSocket
+import okhttp3.WebSocketListener
+import okio.ByteString
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.util.Locale
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * TTS 封装（v0.5.0：系统 TTS 加固 + 可调音色 + 免费在线 TTS）。
+ * TTS 封装（v0.6.0：系统 TTS 加固 + 可调音色 + Edge 神经男女声 / 有道 / 百度在线 TTS）。
  *
  * 系统 TTS（沿用 v0.4.0 加固）：
  * - 初始化（TextToSpeech 异步回调）完成前调用 speak 的文本先缓存到 pendingText，就绪后自动播报；
@@ -31,7 +37,8 @@ import java.util.concurrent.TimeUnit
  * - 设置语速与音调；初始化/语言/播放失败均写 Log，不静默丢弃。
  *
  * 在线 TTS（免费端点，见 [TtsOnline]）：
- * - OkHttp 下载 MP3 到 cacheDir/tts（文件名 SHA-256(provider|voice|text)），MediaPlayer 播放；
+ * - Edge 音色走 OkHttp WebSocket（speech.config + SSML，二进制帧拼接 MP3），其余音色走 HTTP 下载；
+ * - MP3 缓存到 cacheDir/tts（文件名 SHA-256(provider|voice|text)），MediaPlayer 播放；
  * - PlaybackParams 应用语速/音调，机型不支持则忽略；AudioAttributes(USAGE_MEDIA, CONTENT_TYPE_SPEECH)；
  * - 关闭/离线/超时/请求失败/文本超过 200 字符均回退系统 TTS（auto 与 online 都回退，避免无声）；
  * - stop/shutdown 取消下载与播放并释放；缓存按 100 个文件 / 50 MB 上限从旧到新清理。
@@ -70,6 +77,7 @@ class TtsManager(
     private var onlineSeq: Long = 0L
 
     private var onlineCall: Call? = null
+    private var edgeSocket: WebSocket? = null
     private var player: MediaPlayer? = null
 
     /** 发声方式：auto（在线优先，失败回退系统）/ system / online（失败仍回退系统）。 */
@@ -81,9 +89,9 @@ class TtsManager(
             if (value == TtsMode.SYSTEM) cancelOnline()
         }
 
-    /** 在线音色（有道美音/英音、百度）。 */
+    /** 在线音色（Edge 神经男女声、有道美音/英音、百度）。 */
     @Volatile
-    var onlineVoice: OnlineVoice = OnlineVoice.YOUDAO_US
+    var onlineVoice: OnlineVoice = OnlineVoice.EDGE_US_FEMALE
         set(value) {
             if (field == value) return
             field = value
@@ -356,8 +364,123 @@ class TtsManager(
         }
     }
 
-    /** 下载在线 TTS 音频；失败返回 null（由调用方回退系统 TTS）。 */
-    private fun download(voice: OnlineVoice, text: String, target: File): File? {
+    /** 下载在线 TTS 音频；失败返回 null（由调用方回退系统 TTS）。Edge 走 WebSocket，其余走 HTTP。 */
+    private fun download(voice: OnlineVoice, text: String, target: File): File? =
+        if (voice.isEdge) downloadEdge(voice, text, target) else downloadHttp(voice, text, target)
+
+    /**
+     * Edge 神经语音合成（OkHttp WebSocket）：
+     * 连接后发送 speech.config 与 SSML；二进制帧 Path:audio 的 payload 累加为 MP3，
+     * Path:turn.end（二进制或文本帧）表示完成；15s 超时或失败返回 null 由调用方回退系统。
+     */
+    private fun downloadEdge(voice: OnlineVoice, text: String, target: File): File? {
+        val nowSeconds = System.currentTimeMillis() / 1000L
+        // OkHttp 的 HttpUrl 只接受 http/https；WebSocket 握手使用 https:// 请求头升级。
+        val rawUrl = TtsOnline.edgeWssUrl(voice, nowSeconds).replaceFirst("wss://", "https://")
+        val request = runCatching {
+            Request.Builder()
+                .url(rawUrl)
+                .header("Origin", TtsOnline.EDGE_ORIGIN)
+                .header("Pragma", "no-cache")
+                .header("Cache-Control", "no-cache")
+                .header("User-Agent", TtsOnline.EDGE_USER_AGENT)
+                .header("Accept-Language", "en-US,en;q=0.9")
+                .build()
+        }.getOrElse { error ->
+            Log.w(TAG, "Edge TTS URL 无效：$rawUrl", error)
+            return null
+        }
+        val audio = ByteArrayOutputStream()
+        val finished = AtomicBoolean(false)
+        val done = CountDownLatch(1)
+        val requestId = TtsOnline.edgeRequestId()
+        val listener = object : WebSocketListener() {
+            override fun onOpen(webSocket: WebSocket, response: Response) {
+                if (released) {
+                    runCatching { webSocket.cancel() }
+                    done.countDown()
+                    return
+                }
+                val sent = runCatching {
+                    webSocket.send(TtsOnline.edgeSpeechConfigFrame(nowSeconds)) &&
+                        webSocket.send(TtsOnline.edgeSsmlFrame(requestId, voice, text, nowSeconds))
+                }.getOrDefault(false)
+                if (!sent) {
+                    Log.w(TAG, "Edge TTS 发送合成请求失败")
+                    done.countDown()
+                }
+            }
+
+            override fun onMessage(webSocket: WebSocket, text: String) {
+                if (text.contains("Path:turn.end")) {
+                    finished.set(true)
+                    done.countDown()
+                }
+            }
+
+            override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
+                val frame = TtsOnline.parseEdgeFrame(bytes.toByteArray()) ?: return
+                when {
+                    frame.path.equals("audio", ignoreCase = true) -> synchronized(audio) {
+                        if (audio.size().toLong() + frame.payload.size > TtsOnline.MAX_AUDIO_BYTES) {
+                            Log.w(TAG, "Edge TTS 音频超过上限，回退系统")
+                            done.countDown()
+                        } else {
+                            audio.write(frame.payload)
+                        }
+                    }
+
+                    frame.path.equals("turn.end", ignoreCase = true) -> {
+                        finished.set(true)
+                        done.countDown()
+                    }
+                }
+            }
+
+            override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                Log.w(TAG, "Edge TTS WebSocket 失败：${t.message ?: t.javaClass.simpleName}")
+                done.countDown()
+            }
+
+            override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                done.countDown()
+            }
+        }
+        val socket = runCatching { http.newWebSocket(request, listener) }.getOrElse { error ->
+            Log.w(TAG, "Edge TTS 建立 WebSocket 失败", error)
+            return null
+        }
+        synchronized(lock) {
+            if (released) {
+                runCatching { socket.cancel() }
+                return null
+            }
+            edgeSocket = socket
+        }
+        val completed = runCatching {
+            done.await(TtsOnline.EDGE_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+        }.getOrDefault(false)
+        synchronized(lock) { if (edgeSocket === socket) edgeSocket = null }
+        if (!completed) {
+            Log.w(TAG, "Edge TTS 合成超时（${TtsOnline.EDGE_TIMEOUT_MS}ms），回退系统")
+            runCatching { socket.cancel() }
+            return null
+        }
+        runCatching { socket.close(1000, "done") }
+        if (!finished.get()) {
+            Log.w(TAG, "Edge TTS 未收到 Path:turn.end，回退系统")
+            return null
+        }
+        val bytes = synchronized(audio) { audio.toByteArray() }
+        if (bytes.isEmpty()) {
+            Log.w(TAG, "Edge TTS 音频为空，回退系统")
+            return null
+        }
+        return writeAudioFile(target, bytes)
+    }
+
+    /** 有道/百度 HTTP 音源下载。 */
+    private fun downloadHttp(voice: OnlineVoice, text: String, target: File): File? {
         val rawUrl = TtsOnline.buildUrl(voice, text)
         val url = rawUrl.toHttpUrlOrNull() ?: run {
             Log.w(TAG, "在线 TTS URL 无效：$rawUrl")
@@ -432,6 +555,42 @@ class TtsManager(
         }
     }
 
+    /** 把已合成的音频字节写入缓存文件（先写 .tmp 再改名，避免半截文件被播放）。 */
+    private fun writeAudioFile(target: File, bytes: ByteArray): File? {
+        if (bytes.isEmpty()) return null
+        if (bytes.size > TtsOnline.MAX_AUDIO_BYTES) {
+            Log.w(TAG, "Edge TTS 音频过大（${bytes.size} 字节），回退系统")
+            return null
+        }
+        val parent = target.parentFile
+        if (parent != null && !parent.isDirectory && !parent.mkdirs()) {
+            Log.w(TAG, "在线 TTS 缓存目录不可用：${parent.absolutePath}")
+            return null
+        }
+        val temp = File(target.parentFile, "${target.name}.tmp")
+        return try {
+            temp.writeBytes(bytes)
+            if (temp.length() <= 0L) {
+                temp.delete()
+                Log.w(TAG, "Edge TTS 下载内容为空，回退系统")
+                null
+            } else {
+                if (target.exists()) target.delete()
+                if (!temp.renameTo(target)) {
+                    temp.copyTo(target, overwrite = true)
+                    temp.delete()
+                }
+                pruneCache()
+                Log.i(TAG, "Edge TTS 已缓存：${target.name}（${target.length()} 字节）")
+                target
+            }
+        } catch (error: Exception) {
+            temp.delete()
+            Log.w(TAG, "Edge TTS 写入缓存失败", error)
+            null
+        }
+    }
+
     /** 在主线程播放已缓存的 MP3，并应用语速/音调。 */
     private fun playCachedFile(file: File, text: String, rate: Float, pitch: Float, seq: Long) {
         releasePlayer()
@@ -492,7 +651,9 @@ class TtsManager(
 
     private fun cancelDownload() {
         val call = synchronized(lock) { onlineCall.also { onlineCall = null } }
+        val socket = synchronized(lock) { edgeSocket.also { edgeSocket = null } }
         runCatching { call?.cancel() }
+        runCatching { socket?.cancel() }
     }
 
     private fun isOnlineCurrent(seq: Long): Boolean =

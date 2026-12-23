@@ -3,6 +3,20 @@
 All notable changes to the Snow English Android app are documented here.
 Format based on [Keep a Changelog](https://keepachangelog.com/); versioning follows [SemVer](https://semver.org/).
 
+## [0.6.0] - 2026-12-23
+
+### Added
+
+- Male / female online voices (v0.6.0): `OnlineVoice` gains four Microsoft Edge neural voices — `edge_us_male` (en-US-GuyNeural), `edge_us_female` (en-US-JennyNeural), `edge_gb_male` (en-GB-RyanNeural) and `edge_gb_female` (en-GB-SoniaNeural) — with `edge_us_female` as the new default; the Youdao (US/UK) and Baidu sources remain selectable.
+- Edge TTS synthesis (v0.6.0): Edge voices are synthesised over an OkHttp WebSocket (`wss://api.msedgeservices.com/tts/cognitiveservices/websocket/v1`) with the v1 `Sec-MS-GEC` token (Windows file time rounded down to a 300-second window, ×10,000,000, TRUSTED_CLIENT_TOKEN, SHA-256 uppercase); the client sends `speech.config` (`audio-24khz-48kbitrate-mono-mp3`) and an SSML request frame, assembles MP3 from binary `Path:audio` frames, stops on `Path:turn.end`, times out after 15 s and falls back to the system engine on any failure. Downloaded audio reuses the existing cache, `MediaPlayer` and `PlaybackParams` path.
+- Pure `TtsOnline` helpers for the Edge URL, token, SSML/XML escaping, speech-config/SSML frames and binary frame parsing, covered by unit tests (fixed token vectors, URL, SSML, voice mapping, frame parsing, cache keys).
+- Settings page: online voice is now chosen from a readable list dialog (Edge US male/female, Edge GB male/female, Youdao US/UK, Baidu) with the neural voice name shown; rate/pitch sliders, system voice picker and preview are unchanged.
+
+### Changed
+
+- Default online voice is now Edge US female (`edge_us_female`); existing saved preferences keep their value.
+- Version bumped to 0.6.0 (versionCode 600).
+
 ## [0.5.0] - 2026-12-23
 
 ### Added

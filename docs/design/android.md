@@ -241,8 +241,8 @@ data class SrsState(
 - **设置**：`ttsMode`（auto/system/online，默认 auto）、`ttsOnlineVoice`（youdao_us/youdao_uk/baidu）、`ttsSystemVoice`（系统 voice.name）、`ttsRate`、`ttsPitch`；DataStore 持久化，`AppContainer` 监听并应用到 `TtsManager`。
 - **系统 TTS**：保留初始化竞态/音频属性/英文语言回退/待播缓存；暴露英语音色列表（名称、locale、quality、latency），可选择并应用；默认自动选择最佳英语音色。
 - **在线 TTS（免费）**：
-  - 有道：`https://dict.youdao.com/dictvoice?audio=<encoded>&type=2`（美音）/`type=1`（英音）；
-  - 百度：`https://fanyi.baidu.com/gettts?lan=en&text=<encoded>&spd=3&source=web`；
-  - 下载 MP3 到 `cacheDir/tts`，文件名 `SHA-256(provider|voice|text)`；MediaPlayer 播放，`PlaybackParams` 应用语速/音调；缓存上限约 100 文件/50MB。
+  - **Edge 神经语音（优先，v0.6.0）**：`wss://api.msedgeservices.com/tts/cognitiveservices/websocket/v1`，`Ocp-Apim-Subscription-Key` + `Sec-MS-GEC` v1 token + `Sec-MS-GEC-Version=1-143.0.3650.75`；SSML 指定 `en-US-GuyNeural`（美音男）、`en-US-JennyNeural`（美音女）、`en-GB-RyanNeural`（英音男）、`en-GB-SoniaNeural`（英音女）；WebSocket 二进制帧拼接 MP3。
+  - 备用：有道 `https://dict.youdao.com/dictvoice?audio=<encoded>&type=2`（美音）/`type=1`（英音）；百度 `https://fanyi.baidu.com/gettts?lan=en&text=<encoded>&spd=3&source=web`。
+  - 下载/合成 MP3 到 `cacheDir/tts`，文件名 `SHA-256(provider|voice|text)`；MediaPlayer 播放，`PlaybackParams` 应用语速/音调；缓存上限约 100 文件/50MB。
 - **回退**：离线、请求失败、超时、文本 >200 字符时回退系统 TTS；stop/shutdown 取消下载与播放并释放资源。
 - **设置页**：模式选择、在线音色、系统音色弹窗列表、语速/音调滑杆、试听。

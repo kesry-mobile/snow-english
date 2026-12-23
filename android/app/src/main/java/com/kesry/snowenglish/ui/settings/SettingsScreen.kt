@@ -67,7 +67,7 @@ private fun formatLastSync(epochMs: Long): String {
     return Instant.ofEpochMilli(epochMs).atZone(ZoneId.systemDefault()).format(formatter)
 }
 
-/** 设置页（v0.5.0）：服务器地址、每日目标、TTS 发声方式/音色/语速/音调、立即同步、退出登录、关于。 */
+/** 设置页（v0.6.0）：服务器地址、每日目标、TTS 发声方式/在线音色/系统音色/语速/音调、立即同步、退出登录、关于。 */
 @Composable
 fun SettingsScreen() {
     val viewModel: SettingsViewModel = containerViewModel { SettingsViewModel(it) }
@@ -81,6 +81,7 @@ fun SettingsScreen() {
     var rateValue by remember { mutableFloatStateOf(state.ttsRate) }
     var pitchValue by remember { mutableFloatStateOf(state.ttsPitch) }
     var showSystemVoiceDialog by remember { mutableStateOf(false) }
+    var showOnlineVoiceDialog by remember { mutableStateOf(false) }
 
     LaunchedEffect(state.dailyGoal) { goalValue = state.dailyGoal.toFloat() }
     LaunchedEffect(state.ttsRate) { rateValue = state.ttsRate }
@@ -213,15 +214,22 @@ fun SettingsScreen() {
                     Spacer(Modifier.height(10.dp))
                     Text("在线音色", style = MaterialTheme.typography.titleSmall)
                     Spacer(Modifier.height(4.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OnlineVoice.selectable.forEach { voice ->
-                            FilterChip(
-                                selected = state.ttsOnlineVoice == voice,
-                                onClick = { viewModel.updateTtsOnlineVoice(voice) },
-                                label = { Text(voice.label) },
-                            )
-                        }
+                    OutlinedButton(
+                        onClick = { showOnlineVoiceDialog = true },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            text = "选择在线音色（${state.ttsOnlineVoice.label}）",
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
                     }
+                    Text(
+                        text = "Edge 为微软神经网络语音（男声/女声可选），失败自动回退系统。",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(top = 2.dp),
+                    )
                 }
 
                 Spacer(Modifier.height(10.dp))
@@ -429,6 +437,40 @@ fun SettingsScreen() {
         )
     }
 
+    if (showOnlineVoiceDialog) {
+        AlertDialog(
+            onDismissRequest = { showOnlineVoiceDialog = false },
+            title = { Text("在线音色") },
+            text = {
+                Column(
+                    modifier = Modifier
+                        .heightIn(max = 420.dp)
+                        .verticalScroll(rememberScrollState()),
+                ) {
+                    OnlineVoice.selectable.forEach { voice ->
+                        VoiceRow(
+                            title = voice.label,
+                            subtitle = onlineVoiceSubtitle(voice),
+                            selected = state.ttsOnlineVoice == voice,
+                        ) {
+                            viewModel.updateTtsOnlineVoice(voice)
+                            showOnlineVoiceDialog = false
+                        }
+                    }
+                    Text(
+                        text = "Edge 为微软神经网络语音（最自然，支持男声/女声）；有道/百度为备用免费音源。",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(top = 4.dp),
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showOnlineVoiceDialog = false }) { Text("取消") }
+            },
+        )
+    }
+
     if (showSystemVoiceDialog) {
         AlertDialog(
             onDismissRequest = { showSystemVoiceDialog = false },
@@ -522,6 +564,14 @@ private fun systemVoiceSummary(selected: String, voices: List<SystemVoiceOption>
     val option = voices.firstOrNull { it.name == selected }
     return option?.let { "${it.localeLabel} · 质量${TtsPolicy.qualityLabel(it.quality)}" } ?: selected
 }
+
+/** 在线音色的说明文案：Edge 显示神经语音名/地区，有道/百度显示“免费音源”。 */
+private fun onlineVoiceSubtitle(voice: OnlineVoice): String =
+    if (voice.isEdge) {
+        "微软 Edge 神经语音 · ${voice.localeTag} · ${voice.synthVoice}"
+    } else {
+        "${voice.provider.replaceFirstChar { it.uppercase() }} 免费音源"
+    }
 
 /**
  * “关于”卡片内的检查更新区域：
