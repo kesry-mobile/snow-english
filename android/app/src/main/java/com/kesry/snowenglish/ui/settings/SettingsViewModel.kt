@@ -38,7 +38,7 @@ sealed interface UpdateUiState {
     data class Failed(val message: String) : UpdateUiState
 }
 
-/** 设置页（A-11，v0.6.0）：服务器地址、每日目标、TTS 发声方式/在线音色/系统音色/语速/音调、立即同步、退出登录、关于。 */
+/** 设置页（A-11，v0.7.0）：服务器地址、每日目标、TTS 发声方式/在线音色/系统音色/语速/音调、立即同步、退出登录、关于。 */
 class SettingsViewModel(private val container: AppContainer) : ViewModel() {
     data class UiState(
         val serverUrl: String = "",

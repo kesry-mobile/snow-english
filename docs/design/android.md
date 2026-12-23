@@ -241,7 +241,7 @@ data class SrsState(
 - **设置**：`ttsMode`（auto/system/online，默认 auto）、`ttsOnlineVoice`（youdao_us/youdao_uk/baidu）、`ttsSystemVoice`（系统 voice.name）、`ttsRate`、`ttsPitch`；DataStore 持久化，`AppContainer` 监听并应用到 `TtsManager`。
 - **系统 TTS**：保留初始化竞态/音频属性/英文语言回退/待播缓存；暴露英语音色列表（名称、locale、quality、latency），可选择并应用；默认自动选择最佳英语音色。
 - **在线 TTS（免费）**：
-  - **Edge 神经语音（优先，v0.6.0）**：`wss://api.msedgeservices.com/tts/cognitiveservices/websocket/v1`，`Ocp-Apim-Subscription-Key` + `Sec-MS-GEC` v1 token + `Sec-MS-GEC-Version=1-143.0.3650.75`；SSML 指定 `en-US-GuyNeural`（美音男）、`en-US-JennyNeural`（美音女）、`en-GB-RyanNeural`（英音男）、`en-GB-SoniaNeural`（英音女）；WebSocket 二进制帧拼接 MP3。
+  - **Edge 神经语音（优先，v0.7.0）**：`wss://api.msedgeservices.com/tts/cognitiveservices/websocket/v1`，`Ocp-Apim-Subscription-Key` + `Sec-MS-GEC` v1 token + `Sec-MS-GEC-Version=1-143.0.3650.75`；SSML voice 来自条目（46 个英文音色：美音/英音/澳音/加音/印音/爱尔兰/新西兰/南非/新加坡/香港/肯尼亚/尼日利亚/菲律宾/坦桑尼亚，男女声可选），WebSocket 二进制帧拼接 MP3；设置页可按男/女筛选。
   - 备用：有道 `https://dict.youdao.com/dictvoice?audio=<encoded>&type=2`（美音）/`type=1`（英音）；百度 `https://fanyi.baidu.com/gettts?lan=en&text=<encoded>&spd=3&source=web`。
   - 下载/合成 MP3 到 `cacheDir/tts`，文件名 `SHA-256(provider|voice|text)`；MediaPlayer 播放，`PlaybackParams` 应用语速/音调；缓存上限约 100 文件/50MB。
 - **回退**：离线、请求失败、超时、文本 >200 字符时回退系统 TTS；stop/shutdown 取消下载与播放并释放资源。

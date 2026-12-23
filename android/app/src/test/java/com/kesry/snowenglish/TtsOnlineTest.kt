@@ -156,8 +156,70 @@ class TtsOnlineTest {
         assertEquals(OnlineVoice.YOUDAO_UK, OnlineVoice.parse("youdao_uk"))
         assertEquals(OnlineVoice.BAIDU, OnlineVoice.parse("BAIDU"))
         assertEquals(OnlineVoice.EDGE_US_MALE, OnlineVoice.parse("edge_us_male"))
-        assertEquals(7, OnlineVoice.selectable.size)
+        assertEquals(49, OnlineVoice.selectable.size)
         assertEquals(OnlineVoice.EDGE_US_FEMALE, OnlineVoice.selectable.first())
+    }
+
+    @Test
+    fun selectable_listsAllEdgeVoicesThenHttpSources() {
+        val all = OnlineVoice.selectable
+        assertEquals(49, all.size)
+        assertEquals(46, all.count { it.isEdge })
+        assertEquals(3, all.count { !it.isEdge })
+        assertEquals(OnlineVoice.EDGE_US_FEMALE, all.first())
+        assertTrue(all.drop(46).containsAll(listOf(OnlineVoice.YOUDAO_US, OnlineVoice.YOUDAO_UK, OnlineVoice.BAIDU)))
+    }
+
+    @Test
+    fun allVoices_haveUniqueWireAndSynthesizableFields() {
+        val all = OnlineVoice.selectable
+        assertEquals(all.size, all.map { it.wire }.toSet().size)
+        val edge = all.filter { it.isEdge }
+        assertEquals(edge.size, edge.map { it.synthVoice }.toSet().size)
+        assertTrue(edge.all { it.synthVoice.isNotBlank() })
+        assertTrue(edge.all { it.localeTag.startsWith("en-") })
+        assertTrue(edge.all { it.gender == "男" || it.gender == "女" })
+        assertEquals(23, edge.count { it.gender == "男" })
+        assertEquals(23, edge.count { it.gender == "女" })
+        assertTrue(all.filter { !it.isEdge }.all { it.gender.isEmpty() })
+    }
+
+    @Test
+    fun parse_acceptsWireAndEdgeShortName() {
+        assertEquals(OnlineVoice.EDGE_US_FEMALE, OnlineVoice.parse("edge_us_female"))
+        assertEquals(OnlineVoice.EDGE_US_FEMALE, OnlineVoice.parse("en-US-JennyNeural"))
+        assertEquals(OnlineVoice.EDGE_EN_US_AVANEURAL, OnlineVoice.parse("en-US-AvaNeural"))
+        assertEquals(OnlineVoice.EDGE_EN_US_AVANEURAL, OnlineVoice.parse("EN-US-AVANEURAL"))
+        assertEquals(OnlineVoice.EDGE_EN_GB_HOLLIENEURAL, OnlineVoice.parse("en-GB-HollieNeural"))
+        assertEquals(OnlineVoice.EDGE_EN_TZ_IMANINEURAL, OnlineVoice.parse("en-TZ-ImaniNeural"))
+        assertEquals(OnlineVoice.EDGE_US_FEMALE, OnlineVoice.parse("  "))
+        assertEquals(OnlineVoice.EDGE_US_FEMALE, OnlineVoice.parse("not-a-voice"))
+    }
+
+    @Test
+    fun gender_isSetForEdgeVoicesOnly() {
+        assertEquals("女", OnlineVoice.EDGE_US_FEMALE.gender) // Jenny
+        assertEquals("男", OnlineVoice.EDGE_US_MALE.gender) // Guy
+        assertEquals("女", OnlineVoice.EDGE_GB_FEMALE.gender) // Sonia
+        assertEquals("男", OnlineVoice.EDGE_GB_MALE.gender) // Ryan
+        assertEquals("女", OnlineVoice.EDGE_EN_US_AVANEURAL.gender)
+        assertEquals("男", OnlineVoice.EDGE_EN_GB_OLIVERNEURAL.gender)
+        assertEquals("", OnlineVoice.YOUDAO_US.gender)
+        assertEquals("", OnlineVoice.BAIDU.gender)
+    }
+
+    @Test
+    fun edgeSsml_worksForNewVoices() {
+        assertEquals(
+            "<speak version=\"1.0\" xmlns=\"http://www.w3.org/2001/10/synthesis\" xml:lang=\"en-US\">" +
+                "<voice name=\"en-US-AvaNeural\">Hello world</voice></speak>",
+            TtsOnline.edgeSsml(OnlineVoice.EDGE_EN_US_AVANEURAL, "Hello world"),
+        )
+        assertEquals(
+            "<speak version=\"1.0\" xmlns=\"http://www.w3.org/2001/10/synthesis\" xml:lang=\"en-AU\">" +
+                "<voice name=\"en-AU-NatashaNeural\">G'day</voice></speak>",
+            TtsOnline.edgeSsml(OnlineVoice.EDGE_EN_AU_NATASHANEURAL, "G'day"),
+        )
     }
 
     // ------------------------------------------------------------ Edge TTS

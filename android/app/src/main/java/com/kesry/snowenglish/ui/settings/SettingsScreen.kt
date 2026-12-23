@@ -67,7 +67,7 @@ private fun formatLastSync(epochMs: Long): String {
     return Instant.ofEpochMilli(epochMs).atZone(ZoneId.systemDefault()).format(formatter)
 }
 
-/** 设置页（v0.6.0）：服务器地址、每日目标、TTS 发声方式/在线音色/系统音色/语速/音调、立即同步、退出登录、关于。 */
+/** 设置页（v0.7.0）：服务器地址、每日目标、TTS 发声方式/在线音色/系统音色/语速/音调、立即同步、退出登录、关于。 */
 @Composable
 fun SettingsScreen() {
     val viewModel: SettingsViewModel = containerViewModel { SettingsViewModel(it) }
@@ -82,6 +82,7 @@ fun SettingsScreen() {
     var pitchValue by remember { mutableFloatStateOf(state.ttsPitch) }
     var showSystemVoiceDialog by remember { mutableStateOf(false) }
     var showOnlineVoiceDialog by remember { mutableStateOf(false) }
+    var onlineVoiceFilter by remember { mutableStateOf(OnlineVoiceFilter.ALL) }
 
     LaunchedEffect(state.dailyGoal) { goalValue = state.dailyGoal.toFloat() }
     LaunchedEffect(state.ttsRate) { rateValue = state.ttsRate }
@@ -438,16 +439,41 @@ fun SettingsScreen() {
     }
 
     if (showOnlineVoiceDialog) {
+        val visibleVoices = OnlineVoice.selectable.filter { voice ->
+            when (onlineVoiceFilter) {
+                OnlineVoiceFilter.ALL -> true
+                OnlineVoiceFilter.MALE -> voice.gender == "男"
+                OnlineVoiceFilter.FEMALE -> voice.gender == "女"
+            }
+        }
         AlertDialog(
             onDismissRequest = { showOnlineVoiceDialog = false },
-            title = { Text("在线音色") },
+            title = { Text("在线音色（${visibleVoices.size}）") },
             text = {
                 Column(
                     modifier = Modifier
                         .heightIn(max = 420.dp)
                         .verticalScroll(rememberScrollState()),
                 ) {
-                    OnlineVoice.selectable.forEach { voice ->
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OnlineVoiceFilter.entries.forEach { filter ->
+                            FilterChip(
+                                selected = onlineVoiceFilter == filter,
+                                onClick = { onlineVoiceFilter = filter },
+                                label = { Text(filter.label) },
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(4.dp))
+                    if (visibleVoices.isEmpty()) {
+                        Text(
+                            text = "没有匹配的在线音色。",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(vertical = 8.dp),
+                        )
+                    }
+                    visibleVoices.forEach { voice ->
                         VoiceRow(
                             title = voice.label,
                             subtitle = onlineVoiceSubtitle(voice),
@@ -458,7 +484,7 @@ fun SettingsScreen() {
                         }
                     }
                     Text(
-                        text = "Edge 为微软神经网络语音（最自然，支持男声/女声）；有道/百度为备用免费音源。",
+                        text = "Edge 为微软神经网络语音（46 个英文音色，最自然）；有道/百度为备用免费音源。",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(top = 4.dp),
@@ -563,6 +589,13 @@ private fun systemVoiceSummary(selected: String, voices: List<SystemVoiceOption>
     if (selected.isBlank()) return "自动"
     val option = voices.firstOrNull { it.name == selected }
     return option?.let { "${it.localeLabel} · 质量${TtsPolicy.qualityLabel(it.quality)}" } ?: selected
+}
+
+/** 在线音色弹窗的性别筛选（本地状态，不持久化）。 */
+private enum class OnlineVoiceFilter(val label: String) {
+    ALL("全部"),
+    MALE("男声"),
+    FEMALE("女声"),
 }
 
 /** 在线音色的说明文案：Edge 显示神经语音名/地区，有道/百度显示“免费音源”。 */

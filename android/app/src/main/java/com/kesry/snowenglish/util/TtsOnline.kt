@@ -9,7 +9,7 @@ import java.util.Locale
 import java.util.UUID
 
 /**
- * v0.6.0：TTS 音色与在线发音的纯逻辑（不依赖 Android API，便于 JVM 单测）。
+ * v0.7.0：TTS 音色与在线发音的纯逻辑（不依赖 Android API，便于 JVM 单测）。
  *
  * 包含：发声方式 / 在线音色 / 可选系统音色的数据模型，Edge（微软神经语音）、有道、百度
  * 在线 TTS 的 URL / SSML / token 构造，缓存键（SHA-256）与缓存清理策略、在线/系统回退判定。
@@ -46,11 +46,55 @@ enum class OnlineVoice(
     val synthVoice: String = "",
     /** Edge SSML 的语言地区（如 en-US）；非 Edge 音色为空。 */
     val localeTag: String = "",
+    /** “男”/“女”；有道/百度等 HTTP 音源为空。 */
+    val gender: String = "",
 ) {
-    EDGE_US_FEMALE("edge_us_female", "Edge 美音女声", "edge", "en-US-JennyNeural", "en-US"),
-    EDGE_US_MALE("edge_us_male", "Edge 美音男声", "edge", "en-US-GuyNeural", "en-US"),
-    EDGE_GB_FEMALE("edge_gb_female", "Edge 英音女声", "edge", "en-GB-SoniaNeural", "en-GB"),
-    EDGE_GB_MALE("edge_gb_male", "Edge 英音男声", "edge", "en-GB-RyanNeural", "en-GB"),
+    EDGE_US_FEMALE("edge_us_female", "Edge 美音女声", "edge", "en-US-JennyNeural", "en-US", "女"),
+    EDGE_US_MALE("edge_us_male", "Edge 美音男声", "edge", "en-US-GuyNeural", "en-US", "男"),
+    EDGE_GB_FEMALE("edge_gb_female", "Edge 英音女声", "edge", "en-GB-SoniaNeural", "en-GB", "女"),
+    EDGE_GB_MALE("edge_gb_male", "Edge 英音男声", "edge", "en-GB-RyanNeural", "en-GB", "男"),
+    EDGE_EN_US_ANANEURAL("en-US-AnaNeural", "美音 Ana 女声", "edge", "en-US-AnaNeural", "en-US", "女"),
+    EDGE_EN_US_ANDREWMULTILINGUALNEURAL("en-US-AndrewMultilingualNeural", "美音 Andrew 多语 男声", "edge", "en-US-AndrewMultilingualNeural", "en-US", "男"),
+    EDGE_EN_US_ANDREWNEURAL("en-US-AndrewNeural", "美音 Andrew 男声", "edge", "en-US-AndrewNeural", "en-US", "男"),
+    EDGE_EN_US_ARIANEURAL("en-US-AriaNeural", "美音 Aria 女声", "edge", "en-US-AriaNeural", "en-US", "女"),
+    EDGE_EN_US_AVAMULTILINGUALNEURAL("en-US-AvaMultilingualNeural", "美音 Ava 多语 女声", "edge", "en-US-AvaMultilingualNeural", "en-US", "女"),
+    EDGE_EN_US_AVANEURAL("en-US-AvaNeural", "美音 Ava 女声", "edge", "en-US-AvaNeural", "en-US", "女"),
+    EDGE_EN_US_BRIANMULTILINGUALNEURAL("en-US-BrianMultilingualNeural", "美音 Brian 多语 男声", "edge", "en-US-BrianMultilingualNeural", "en-US", "男"),
+    EDGE_EN_US_BRIANNEURAL("en-US-BrianNeural", "美音 Brian 男声", "edge", "en-US-BrianNeural", "en-US", "男"),
+    EDGE_EN_US_CHRISTOPHERNEURAL("en-US-ChristopherNeural", "美音 Christopher 男声", "edge", "en-US-ChristopherNeural", "en-US", "男"),
+    EDGE_EN_US_EMMAMULTILINGUALNEURAL("en-US-EmmaMultilingualNeural", "美音 Emma 多语 女声", "edge", "en-US-EmmaMultilingualNeural", "en-US", "女"),
+    EDGE_EN_US_EMMANEURAL("en-US-EmmaNeural", "美音 Emma 女声", "edge", "en-US-EmmaNeural", "en-US", "女"),
+    EDGE_EN_US_ERICNEURAL("en-US-EricNeural", "美音 Eric 男声", "edge", "en-US-EricNeural", "en-US", "男"),
+    EDGE_EN_US_MICHELLENEURAL("en-US-MichelleNeural", "美音 Michelle 女声", "edge", "en-US-MichelleNeural", "en-US", "女"),
+    EDGE_EN_US_ROGERNEURAL("en-US-RogerNeural", "美音 Roger 男声", "edge", "en-US-RogerNeural", "en-US", "男"),
+    EDGE_EN_US_STEFFANNEURAL("en-US-SteffanNeural", "美音 Steffan 男声", "edge", "en-US-SteffanNeural", "en-US", "男"),
+    EDGE_EN_GB_HOLLIENEURAL("en-GB-HollieNeural", "英音 Hollie 女声", "edge", "en-GB-HollieNeural", "en-GB", "女"),
+    EDGE_EN_GB_OLIVERNEURAL("en-GB-OliverNeural", "英音 Oliver 男声", "edge", "en-GB-OliverNeural", "en-GB", "男"),
+    EDGE_EN_AU_NATASHANEURAL("en-AU-NatashaNeural", "澳音 Natasha 女声", "edge", "en-AU-NatashaNeural", "en-AU", "女"),
+    EDGE_EN_AU_WILLIAMMULTILINGUALNEURAL("en-AU-WilliamMultilingualNeural", "澳音 William 多语 男声", "edge", "en-AU-WilliamMultilingualNeural", "en-AU", "男"),
+    EDGE_EN_CA_CLARANEURAL("en-CA-ClaraNeural", "加音 Clara 女声", "edge", "en-CA-ClaraNeural", "en-CA", "女"),
+    EDGE_EN_CA_LIAMNEURAL("en-CA-LiamNeural", "加音 Liam 男声", "edge", "en-CA-LiamNeural", "en-CA", "男"),
+    EDGE_EN_IN_NEERJAEXPRESSIVENEURAL("en-IN-NeerjaExpressiveNeural", "印音 Neerja 表现力 女声", "edge", "en-IN-NeerjaExpressiveNeural", "en-IN", "女"),
+    EDGE_EN_IN_NEERJANEURAL("en-IN-NeerjaNeural", "印音 Neerja 女声", "edge", "en-IN-NeerjaNeural", "en-IN", "女"),
+    EDGE_EN_IN_PRABHATNEURAL("en-IN-PrabhatNeural", "印音 Prabhat 男声", "edge", "en-IN-PrabhatNeural", "en-IN", "男"),
+    EDGE_EN_IE_CONNORNEURAL("en-IE-ConnorNeural", "爱尔兰 Connor 男声", "edge", "en-IE-ConnorNeural", "en-IE", "男"),
+    EDGE_EN_IE_EMILYNEURAL("en-IE-EmilyNeural", "爱尔兰 Emily 女声", "edge", "en-IE-EmilyNeural", "en-IE", "女"),
+    EDGE_EN_NZ_MITCHELLNEURAL("en-NZ-MitchellNeural", "新西兰 Mitchell 男声", "edge", "en-NZ-MitchellNeural", "en-NZ", "男"),
+    EDGE_EN_NZ_MOLLYNEURAL("en-NZ-MollyNeural", "新西兰 Molly 女声", "edge", "en-NZ-MollyNeural", "en-NZ", "女"),
+    EDGE_EN_ZA_LEAHNEURAL("en-ZA-LeahNeural", "南非 Leah 女声", "edge", "en-ZA-LeahNeural", "en-ZA", "女"),
+    EDGE_EN_ZA_LUKENEURAL("en-ZA-LukeNeural", "南非 Luke 男声", "edge", "en-ZA-LukeNeural", "en-ZA", "男"),
+    EDGE_EN_SG_LUNANEURAL("en-SG-LunaNeural", "新加坡 Luna 女声", "edge", "en-SG-LunaNeural", "en-SG", "女"),
+    EDGE_EN_SG_WAYNENEURAL("en-SG-WayneNeural", "新加坡 Wayne 男声", "edge", "en-SG-WayneNeural", "en-SG", "男"),
+    EDGE_EN_HK_SAMNEURAL("en-HK-SamNeural", "香港 Sam 男声", "edge", "en-HK-SamNeural", "en-HK", "男"),
+    EDGE_EN_HK_YANNEURAL("en-HK-YanNeural", "香港 Yan 女声", "edge", "en-HK-YanNeural", "en-HK", "女"),
+    EDGE_EN_KE_ASILIANEURAL("en-KE-AsiliaNeural", "肯尼亚 Asilia 女声", "edge", "en-KE-AsiliaNeural", "en-KE", "女"),
+    EDGE_EN_KE_CHILEMBANEURAL("en-KE-ChilembaNeural", "肯尼亚 Chilemba 男声", "edge", "en-KE-ChilembaNeural", "en-KE", "男"),
+    EDGE_EN_NG_ABEONEURAL("en-NG-AbeoNeural", "尼日利亚 Abeo 男声", "edge", "en-NG-AbeoNeural", "en-NG", "男"),
+    EDGE_EN_NG_EZINNENEURAL("en-NG-EzinneNeural", "尼日利亚 Ezinne 女声", "edge", "en-NG-EzinneNeural", "en-NG", "女"),
+    EDGE_EN_PH_JAMESNEURAL("en-PH-JamesNeural", "菲律宾 James 男声", "edge", "en-PH-JamesNeural", "en-PH", "男"),
+    EDGE_EN_PH_ROSANEURAL("en-PH-RosaNeural", "菲律宾 Rosa 女声", "edge", "en-PH-RosaNeural", "en-PH", "女"),
+    EDGE_EN_TZ_ELIMUNEURAL("en-TZ-ElimuNeural", "坦桑尼亚 Elimu 男声", "edge", "en-TZ-ElimuNeural", "en-TZ", "男"),
+    EDGE_EN_TZ_IMANINEURAL("en-TZ-ImaniNeural", "坦桑尼亚 Imani 女声", "edge", "en-TZ-ImaniNeural", "en-TZ", "女"),
     YOUDAO_US("youdao_us", "有道美音", "youdao"),
     YOUDAO_UK("youdao_uk", "有道英音", "youdao"),
     BAIDU("baidu", "百度", "baidu"),
@@ -62,20 +106,21 @@ enum class OnlineVoice(
     companion object {
         const val PROVIDER_EDGE: String = "edge"
 
-        fun parse(raw: String?): OnlineVoice =
-            OnlineVoice.entries.firstOrNull { it.wire == raw?.trim()?.lowercase() } ?: EDGE_US_FEMALE
+        /** 按 wire 或 Edge ShortName（如 en-US-AvaNeural）解析，找不到回退 EDGE_US_FEMALE。 */
+        fun parse(raw: String?): OnlineVoice {
+            val value = raw?.trim().orEmpty()
+            if (value.isEmpty()) return EDGE_US_FEMALE
+            return OnlineVoice.entries.firstOrNull { it.wire.equals(value, ignoreCase = true) }
+                ?: OnlineVoice.entries.firstOrNull {
+                    it.synthVoice.isNotEmpty() && it.synthVoice.equals(value, ignoreCase = true)
+                }
+                ?: EDGE_US_FEMALE
+        }
 
-        /** 设置页在线音色列表（Edge 男女声优先，其后是有道/百度）。 */
+        /** 设置页在线音色列表：全部 Edge 音色（46 个）+ 有道美音/英音/百度，共 49 个。 */
         val selectable: List<OnlineVoice>
-            get() = listOf(
-                EDGE_US_FEMALE,
-                EDGE_US_MALE,
-                EDGE_GB_FEMALE,
-                EDGE_GB_MALE,
-                YOUDAO_US,
-                YOUDAO_UK,
-                BAIDU,
-            )
+            get() = OnlineVoice.entries.filter { it.isEdge } +
+                listOf(YOUDAO_US, YOUDAO_UK, BAIDU)
     }
 }
 

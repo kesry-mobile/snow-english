@@ -28,7 +28,7 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * TTS 封装（v0.6.0：系统 TTS 加固 + 可调音色 + Edge 神经男女声 / 有道 / 百度在线 TTS）。
+ * TTS 封装（v0.7.0：系统 TTS 加固 + 可调音色 + Edge 神经男女声 / 有道 / 百度在线 TTS）。
  *
  * 系统 TTS（沿用 v0.4.0 加固）：
  * - 初始化（TextToSpeech 异步回调）完成前调用 speak 的文本先缓存到 pendingText，就绪后自动播报；

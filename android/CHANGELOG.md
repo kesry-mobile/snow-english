@@ -3,6 +3,19 @@
 All notable changes to the Snow English Android app are documented here.
 Format based on [Keep a Changelog](https://keepachangelog.com/); versioning follows [SemVer](https://semver.org/).
 
+## [0.7.0] - 2026-12-23
+
+### Added
+
+- Full Edge English voice library (v0.7.0): the online TTS voice list now exposes all 46 English Microsoft Edge neural voices (the 44 community edge-tts voices plus the existing Jenny/Guy/Sonia/Ryan), e.g. Ava, Ana, Aria, Andrew, Brian, Christopher, Emma, Eric, Michelle, Roger, Steffan, Hollie, Oliver, plus en-AU / en-CA / en-IN / en-IE / en-NZ / en-ZA / en-SG / en-HK / en-KE / en-NG / en-PH / en-TZ variants. `OnlineVoice` gains a `gender` field and 42 new entries whose `wire` is the Edge ShortName; the four original wires (`edge_us_female`, …) are kept so saved settings stay valid.
+- `OnlineVoice.parse` accepts either the stored wire or an Edge ShortName (case-insensitive), still falling back to Edge US female; `selectable` now returns all 46 Edge voices plus Youdao US/UK and Baidu (49 total).
+- The online voice dialog gained 全部 / 男声 / 女声 filters (local state) and remains scrollable; each row shows the neural voice name and locale.
+- Unit tests for the 49-item list, wire/ShortName uniqueness, gender coverage (23 male / 23 female Edge voices), ShortName parsing, Ava SSML and the existing token/URL/frame tests.
+
+### Changed
+
+- Version bumped to 0.7.0 (versionCode 700).
+
 ## [0.6.0] - 2026-12-23
 
 ### Added
