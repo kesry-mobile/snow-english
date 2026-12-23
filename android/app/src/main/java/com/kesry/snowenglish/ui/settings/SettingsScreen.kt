@@ -4,6 +4,7 @@ import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -12,6 +13,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -20,10 +22,12 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SnackbarHost
@@ -48,6 +52,10 @@ import com.kesry.snowenglish.BuildConfig
 import com.kesry.snowenglish.ui.components.InfoCard
 import com.kesry.snowenglish.ui.components.SnowTopBar
 import com.kesry.snowenglish.ui.containerViewModel
+import com.kesry.snowenglish.util.OnlineVoice
+import com.kesry.snowenglish.util.SystemVoiceOption
+import com.kesry.snowenglish.util.TtsMode
+import com.kesry.snowenglish.util.TtsPolicy
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -59,7 +67,7 @@ private fun formatLastSync(epochMs: Long): String {
     return Instant.ofEpochMilli(epochMs).atZone(ZoneId.systemDefault()).format(formatter)
 }
 
-/** 设置页：服务器地址、每日目标、TTS 语速、立即同步、退出登录、关于。 */
+/** 设置页（v0.5.0）：服务器地址、每日目标、TTS 发声方式/音色/语速/音调、立即同步、退出登录、关于。 */
 @Composable
 fun SettingsScreen() {
     val viewModel: SettingsViewModel = containerViewModel { SettingsViewModel(it) }
@@ -71,9 +79,12 @@ fun SettingsScreen() {
     var serverInput by remember { mutableStateOf(state.serverUrl) }
     var goalValue by remember { mutableFloatStateOf(state.dailyGoal.toFloat()) }
     var rateValue by remember { mutableFloatStateOf(state.ttsRate) }
+    var pitchValue by remember { mutableFloatStateOf(state.ttsPitch) }
+    var showSystemVoiceDialog by remember { mutableStateOf(false) }
 
     LaunchedEffect(state.dailyGoal) { goalValue = state.dailyGoal.toFloat() }
     LaunchedEffect(state.ttsRate) { rateValue = state.ttsRate }
+    LaunchedEffect(state.ttsPitch) { pitchValue = state.ttsPitch }
 
     LaunchedEffect(state.message) {
         val message = state.message
@@ -157,12 +168,93 @@ fun SettingsScreen() {
                 )
             }
 
-            // TTS 语速
+            // TTS：发声方式 / 音色 / 语速 / 音调
             InfoCard {
+                Text("发音（TTS）", style = MaterialTheme.typography.titleMedium)
+                Text(
+                    text = "系统 TTS 听感发糊时，可改用免费在线音色。",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 2.dp),
+                )
+
+                Spacer(Modifier.height(12.dp))
+                Text("发声方式", style = MaterialTheme.typography.titleSmall)
+                Spacer(Modifier.height(4.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(
+                        selected = state.ttsMode == TtsMode.AUTO,
+                        onClick = { viewModel.updateTtsMode(TtsMode.AUTO) },
+                        label = { Text("自动") },
+                    )
+                    FilterChip(
+                        selected = state.ttsMode == TtsMode.SYSTEM,
+                        onClick = { viewModel.updateTtsMode(TtsMode.SYSTEM) },
+                        label = { Text("系统") },
+                    )
+                    FilterChip(
+                        selected = state.ttsMode == TtsMode.ONLINE,
+                        onClick = { viewModel.updateTtsMode(TtsMode.ONLINE) },
+                        label = { Text("在线") },
+                    )
+                }
+                Text(
+                    text = when (state.ttsMode) {
+                        TtsMode.AUTO -> "在线优先，离线或请求失败时自动回退系统。"
+                        TtsMode.SYSTEM -> "只使用手机系统 TTS 引擎。"
+                        TtsMode.ONLINE -> "免费在线 TTS，失败自动回退系统。"
+                    },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 2.dp),
+                )
+
+                if (state.ttsMode != TtsMode.SYSTEM) {
+                    Spacer(Modifier.height(10.dp))
+                    Text("在线音色", style = MaterialTheme.typography.titleSmall)
+                    Spacer(Modifier.height(4.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OnlineVoice.selectable.forEach { voice ->
+                            FilterChip(
+                                selected = state.ttsOnlineVoice == voice,
+                                onClick = { viewModel.updateTtsOnlineVoice(voice) },
+                                label = { Text(voice.label) },
+                            )
+                        }
+                    }
+                }
+
+                Spacer(Modifier.height(10.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
-                        text = "TTS 语速",
-                        style = MaterialTheme.typography.titleMedium,
+                        text = "系统音色",
+                        style = MaterialTheme.typography.titleSmall,
+                        modifier = Modifier.weight(1f),
+                    )
+                    TextButton(onClick = viewModel::refreshSystemVoices) { Text("刷新") }
+                }
+                OutlinedButton(
+                    onClick = { showSystemVoiceDialog = true },
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(
+                        text = "选择系统音色（${systemVoiceSummary(state.ttsSystemVoice, state.ttsSystemVoices)}）",
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                Text(
+                    text = "自动模式回退或系统模式时使用；默认自动挑选质量最佳的英语音色。",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 2.dp),
+                )
+
+                Spacer(Modifier.height(12.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = "语速",
+                        style = MaterialTheme.typography.titleSmall,
                         modifier = Modifier.weight(1f),
                     )
                     Text(
@@ -178,6 +270,26 @@ fun SettingsScreen() {
                     valueRange = 0.5f..1.5f,
                     steps = 9,
                 )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = "音调",
+                        style = MaterialTheme.typography.titleSmall,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Text(
+                        text = String.format("%.1f", pitchValue),
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                }
+                Slider(
+                    value = pitchValue,
+                    onValueChange = { pitchValue = it },
+                    onValueChangeFinished = { viewModel.updateTtsPitch(pitchValue) },
+                    valueRange = 0.5f..2.0f,
+                    steps = 14,
+                )
+                Spacer(Modifier.height(4.dp))
                 OutlinedButton(onClick = viewModel::testTts) { Text("试听") }
             }
 
@@ -316,6 +428,99 @@ fun SettingsScreen() {
             },
         )
     }
+
+    if (showSystemVoiceDialog) {
+        AlertDialog(
+            onDismissRequest = { showSystemVoiceDialog = false },
+            title = { Text("系统音色") },
+            text = {
+                Column(
+                    modifier = Modifier
+                        .heightIn(max = 420.dp)
+                        .verticalScroll(rememberScrollState()),
+                ) {
+                    VoiceRow(
+                        title = "自动（最佳英语音色）",
+                        subtitle = "推荐：自动挑选质量最高的英语音色",
+                        selected = state.ttsSystemVoice.isBlank(),
+                    ) {
+                        viewModel.updateTtsSystemVoice("")
+                        showSystemVoiceDialog = false
+                    }
+                    if (state.ttsVoicesLoading) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.padding(vertical = 8.dp),
+                        ) {
+                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                            Spacer(Modifier.width(8.dp))
+                            Text("正在读取系统音色…", style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                    state.ttsSystemVoices.forEach { option ->
+                        VoiceRow(
+                            title = option.name,
+                            subtitle = "${option.localeLabel} · 质量${TtsPolicy.qualityLabel(option.quality)} · " +
+                                "延迟${TtsPolicy.latencyLabel(option.latency)}",
+                            selected = state.ttsSystemVoice == option.name,
+                        ) {
+                            viewModel.updateTtsSystemVoice(option.name)
+                            showSystemVoiceDialog = false
+                        }
+                    }
+                    if (!state.ttsVoicesLoading && state.ttsSystemVoices.isEmpty()) {
+                        Text(
+                            text = "未读取到英语系统音色。可尝试刷新，或在系统设置中安装 TTS 英语语音数据；" +
+                                "也可以直接使用在线音色。",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(vertical = 8.dp),
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showSystemVoiceDialog = false }) { Text("取消") }
+            },
+            dismissButton = {
+                TextButton(onClick = { viewModel.refreshSystemVoices() }) { Text("刷新") }
+            },
+        )
+    }
+}
+
+/** 系统音色选择弹窗中的一行（名称 + 地区/质量/延迟）。 */
+@Composable
+private fun VoiceRow(
+    title: String,
+    subtitle: String,
+    selected: Boolean,
+    onSelect: () -> Unit,
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onSelect)
+            .padding(vertical = 6.dp),
+    ) {
+        RadioButton(selected = selected, onClick = onSelect)
+        Column(modifier = Modifier.weight(1f)) {
+            Text(text = title, style = MaterialTheme.typography.bodyMedium)
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+/** 当前系统音色的简短说明（设置页按钮文案）。 */
+private fun systemVoiceSummary(selected: String, voices: List<SystemVoiceOption>): String {
+    if (selected.isBlank()) return "自动"
+    val option = voices.firstOrNull { it.name == selected }
+    return option?.let { "${it.localeLabel} · 质量${TtsPolicy.qualityLabel(it.quality)}" } ?: selected
 }
 
 /**

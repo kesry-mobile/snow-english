@@ -45,7 +45,14 @@ class AppContainer(app: Application) {
     private val unauthorizedEvents = MutableSharedFlow<Unit>(extraBufferCapacity = 8)
     val unauthorized: SharedFlow<Unit> = unauthorizedEvents
 
-    val tts = TtsManager(app)
+    // 在线 TTS 使用独立客户端：不经过服务器地址改写与鉴权拦截器（免费端点不校验 token）
+    private val ttsHttpClient: OkHttpClient = OkHttpClient.Builder()
+        .connectTimeout(6, TimeUnit.SECONDS)
+        .readTimeout(15, TimeUnit.SECONDS)
+        .callTimeout(20, TimeUnit.SECONDS)
+        .build()
+
+    val tts = TtsManager(app, ttsHttpClient)
 
     // DataStore 读取很快；拦截器运行在 OkHttp 线程，允许 runBlocking 读取最新配置。
     private fun latestPrefs() = runBlocking { prefs.current() }
@@ -94,9 +101,15 @@ class AppContainer(app: Application) {
     )
 
     init {
-        // TTS 语速跟随设置
+        // TTS 发声方式、音色、语速/音调跟随设置
         scope.launch {
-            prefs.prefs.collect { value -> tts.rate = value.ttsRate }
+            prefs.prefs.collect { value ->
+                tts.rate = value.ttsRate
+                tts.pitch = value.ttsPitch
+                tts.mode = value.ttsMode
+                tts.onlineVoice = value.ttsOnlineVoice
+                tts.systemVoiceName = value.ttsSystemVoice
+            }
         }
         // 401：清除登录态（保留本地学习数据），UI 观察 token 变化自动回到登录页
         scope.launch {

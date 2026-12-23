@@ -6,7 +6,11 @@ import com.kesry.snowenglish.data.repo.MetaKeys
 import com.kesry.snowenglish.data.update.UpdateCheckResult
 import com.kesry.snowenglish.di.AppContainer
 import com.kesry.snowenglish.util.AppResult
+import com.kesry.snowenglish.util.OnlineVoice
 import com.kesry.snowenglish.util.ServerUrl
+import com.kesry.snowenglish.util.SystemVoiceOption
+import com.kesry.snowenglish.util.TtsMode
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -34,7 +38,7 @@ sealed interface UpdateUiState {
     data class Failed(val message: String) : UpdateUiState
 }
 
-/** 设置页（A-11）：服务器地址、每日目标、TTS 语速、立即同步、退出登录、关于。 */
+/** 设置页（A-11，v0.5.0）：服务器地址、每日目标、TTS 发声方式/音色/语速/音调、立即同步、退出登录、关于。 */
 class SettingsViewModel(private val container: AppContainer) : ViewModel() {
     data class UiState(
         val serverUrl: String = "",
@@ -42,6 +46,12 @@ class SettingsViewModel(private val container: AppContainer) : ViewModel() {
         val displayName: String = "",
         val dailyGoal: Int = 20,
         val ttsRate: Float = 1.0f,
+        val ttsPitch: Float = 1.0f,
+        val ttsMode: TtsMode = TtsMode.AUTO,
+        val ttsOnlineVoice: OnlineVoice = OnlineVoice.YOUDAO_US,
+        val ttsSystemVoice: String = "",
+        val ttsSystemVoices: List<SystemVoiceOption> = emptyList(),
+        val ttsVoicesLoading: Boolean = false,
         val pendingCount: Int = 0,
         val lastSyncAt: Long = 0L,
         val serverVersion: String = "",
@@ -57,6 +67,10 @@ class SettingsViewModel(private val container: AppContainer) : ViewModel() {
         val displayName: String,
         val dailyGoal: Int,
         val ttsRate: Float,
+        val ttsPitch: Float,
+        val ttsMode: TtsMode,
+        val ttsOnlineVoice: OnlineVoice,
+        val ttsSystemVoice: String,
         val pendingCount: Int,
         val lastSyncAt: Long,
         val serverVersion: String,
@@ -79,6 +93,10 @@ class SettingsViewModel(private val container: AppContainer) : ViewModel() {
                     displayName = prefs.nickname,
                     dailyGoal = prefs.dailyGoal,
                     ttsRate = prefs.ttsRate,
+                    ttsPitch = prefs.ttsPitch,
+                    ttsMode = prefs.ttsMode,
+                    ttsOnlineVoice = prefs.ttsOnlineVoice,
+                    ttsSystemVoice = prefs.ttsSystemVoice,
                     pendingCount = pending,
                     lastSyncAt = lastSync?.toLongOrNull() ?: 0L,
                     serverVersion = serverVersion.orEmpty(),
@@ -91,6 +109,10 @@ class SettingsViewModel(private val container: AppContainer) : ViewModel() {
                         displayName = snapshot.displayName,
                         dailyGoal = snapshot.dailyGoal,
                         ttsRate = snapshot.ttsRate,
+                        ttsPitch = snapshot.ttsPitch,
+                        ttsMode = snapshot.ttsMode,
+                        ttsOnlineVoice = snapshot.ttsOnlineVoice,
+                        ttsSystemVoice = snapshot.ttsSystemVoice,
                         pendingCount = snapshot.pendingCount,
                         lastSyncAt = snapshot.lastSyncAt,
                         serverVersion = snapshot.serverVersion,
@@ -98,6 +120,8 @@ class SettingsViewModel(private val container: AppContainer) : ViewModel() {
                 }
             }
         }
+        // 进入设置页时尝试加载系统音色（引擎初始化是异步的，失败会稍后重试）
+        refreshSystemVoices()
     }
 
     fun updateDailyGoal(goal: Int) {
@@ -115,6 +139,45 @@ class SettingsViewModel(private val container: AppContainer) : ViewModel() {
         val clamped = rate.coerceIn(0.5f, 1.5f)
         _uiState.update { it.copy(ttsRate = clamped) }
         viewModelScope.launch { container.prefs.setTtsRate(clamped) }
+    }
+
+    fun updateTtsPitch(pitch: Float) {
+        val clamped = pitch.coerceIn(0.5f, 2.0f)
+        _uiState.update { it.copy(ttsPitch = clamped) }
+        viewModelScope.launch { container.prefs.setTtsPitch(clamped) }
+    }
+
+    fun updateTtsMode(mode: TtsMode) {
+        _uiState.update { it.copy(ttsMode = mode) }
+        viewModelScope.launch { container.prefs.setTtsMode(mode) }
+    }
+
+    fun updateTtsOnlineVoice(voice: OnlineVoice) {
+        _uiState.update { it.copy(ttsOnlineVoice = voice) }
+        viewModelScope.launch { container.prefs.setTtsOnlineVoice(voice) }
+    }
+
+    /** 选择系统音色；voiceName 为空串表示自动选择最佳英语音色。 */
+    fun updateTtsSystemVoice(voiceName: String) {
+        val normalized = voiceName.trim()
+        _uiState.update { it.copy(ttsSystemVoice = normalized) }
+        viewModelScope.launch { container.prefs.setTtsSystemVoice(normalized) }
+    }
+
+    /** 刷新可选系统音色列表（TTS 引擎初始化可能延迟，稍作重试）。 */
+    fun refreshSystemVoices() {
+        if (_uiState.value.ttsVoicesLoading) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(ttsVoicesLoading = true) }
+            var voices = container.tts.availableSystemVoices()
+            var attempt = 0
+            while (voices.isEmpty() && attempt < 5) {
+                delay(300)
+                voices = container.tts.availableSystemVoices()
+                attempt += 1
+            }
+            _uiState.update { it.copy(ttsSystemVoices = voices, ttsVoicesLoading = false) }
+        }
     }
 
     fun testTts() {

@@ -3,6 +3,20 @@
 All notable changes to the Snow English Android app are documented here.
 Format based on [Keep a Changelog](https://keepachangelog.com/); versioning follows [SemVer](https://semver.org/).
 
+## [0.5.0] - 2026-12-23
+
+### Added
+
+- Adjustable TTS voice (v0.5.0): new settings `ttsMode` (auto/system/online, default auto = online first with system fallback), `ttsOnlineVoice` (youdao_us / youdao_uk / baidu, default youdao_us), `ttsSystemVoice` (system `voice.name`, empty = best English voice) and `ttsPitch` (0.5–2.0, default 1.0) persisted in DataStore; `ttsRate` is kept. `AppContainer` collects the preferences and applies mode, voices, rate and pitch to `TtsManager`.
+- Free online TTS (v0.5.0): `TtsManager` downloads MP3 audio from the Youdao (`https://dict.youdao.com/dictvoice?audio=…&type=2|1`) and Baidu (`https://fanyi.baidu.com/gettts?lan=en&text=…&spd=3&source=web`) endpoints with OkHttp into `cacheDir/tts`, using `SHA-256(provider|voice|text)` as the file name, and plays it with `MediaPlayer`; `PlaybackParams` applies rate/pitch (ignored when unsupported); `AudioAttributes(USAGE_MEDIA, CONTENT_TYPE_SPEECH)`; the cache is pruned from oldest to newest at 100 files / 50 MB. Offline, timeout, HTTP errors, non-audio responses, playback errors and texts longer than 200 characters fall back to the system engine in both auto and online modes so playback is never silent.
+- Selectable English system voices (v0.5.0): `TtsManager.availableSystemVoices()` exposes `name`, locale, quality and latency; the selected `tts.voice` is applied and an explicit voice takes precedence over automatic selection, which picks the highest-quality / lowest-latency English voice. The settings page can refresh the list and pick a voice from a dialog.
+- Settings page TTS card (v0.5.0): mode chips (auto/system/online), online voice chips (Youdao US/UK, Baidu), system voice dialog (name, locale, quality, latency), rate slider, new pitch slider, preview button and the hint "免费在线 TTS，失败自动回退系统".
+- Pure logic `TtsOnline` with unit tests (`TtsOnlineTest`) for URL construction/encoding, SHA-256 cache keys, cache eviction and online/system fallback; `TtsPolicyTest` is extended with system voice selection and quality/latency labels.
+
+### Changed
+
+- Version bumped to 0.5.0 (versionCode 500).
+
 ## [0.4.0] - 2026-12-22
 
 ### Added

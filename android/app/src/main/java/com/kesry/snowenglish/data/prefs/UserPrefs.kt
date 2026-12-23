@@ -11,6 +11,8 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.kesry.snowenglish.BuildConfig
 import com.kesry.snowenglish.data.remote.UserDto
+import com.kesry.snowenglish.util.OnlineVoice
+import com.kesry.snowenglish.util.TtsMode
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.first
@@ -27,6 +29,10 @@ data class AppPrefs(
     val displayName: String = "",
     val dailyGoal: Int = 20,
     val ttsRate: Float = 1.0f,
+    val ttsPitch: Float = 1.0f,
+    val ttsMode: TtsMode = TtsMode.AUTO,
+    val ttsOnlineVoice: OnlineVoice = OnlineVoice.YOUDAO_US,
+    val ttsSystemVoice: String = "",
     val currentPack: String = "",
 ) {
     val loggedIn: Boolean get() = token.isNotBlank()
@@ -43,6 +49,10 @@ class UserPrefs(context: Context) {
         val DISPLAY_NAME = stringPreferencesKey("display_name")
         val DAILY_GOAL = intPreferencesKey("daily_goal")
         val TTS_RATE = floatPreferencesKey("tts_rate")
+        val TTS_PITCH = floatPreferencesKey("tts_pitch")
+        val TTS_MODE = stringPreferencesKey("tts_mode")
+        val TTS_ONLINE_VOICE = stringPreferencesKey("tts_online_voice")
+        val TTS_SYSTEM_VOICE = stringPreferencesKey("tts_system_voice")
         val CURRENT_PACK = stringPreferencesKey("current_pack")
     }
 
@@ -58,6 +68,10 @@ class UserPrefs(context: Context) {
                 displayName = values[Keys.DISPLAY_NAME].orEmpty(),
                 dailyGoal = (values[Keys.DAILY_GOAL] ?: 20).coerceIn(5, 500),
                 ttsRate = (values[Keys.TTS_RATE] ?: 1.0f).coerceIn(0.5f, 1.5f),
+                ttsPitch = (values[Keys.TTS_PITCH] ?: 1.0f).coerceIn(0.5f, 2.0f),
+                ttsMode = TtsMode.parse(values[Keys.TTS_MODE]),
+                ttsOnlineVoice = OnlineVoice.parse(values[Keys.TTS_ONLINE_VOICE]),
+                ttsSystemVoice = values[Keys.TTS_SYSTEM_VOICE].orEmpty(),
                 currentPack = values[Keys.CURRENT_PACK].orEmpty(),
             )
         }
@@ -98,6 +112,22 @@ class UserPrefs(context: Context) {
 
     suspend fun setTtsRate(rate: Float) {
         store.edit { values -> values[Keys.TTS_RATE] = rate.coerceIn(0.5f, 1.5f) }
+    }
+
+    suspend fun setTtsPitch(pitch: Float) {
+        store.edit { values -> values[Keys.TTS_PITCH] = pitch.coerceIn(0.5f, 2.0f) }
+    }
+
+    suspend fun setTtsMode(mode: TtsMode) {
+        store.edit { values -> values[Keys.TTS_MODE] = mode.wire }
+    }
+
+    suspend fun setTtsOnlineVoice(voice: OnlineVoice) {
+        store.edit { values -> values[Keys.TTS_ONLINE_VOICE] = voice.wire }
+    }
+
+    suspend fun setTtsSystemVoice(voiceName: String) {
+        store.edit { values -> values[Keys.TTS_SYSTEM_VOICE] = voiceName.trim() }
     }
 
     suspend fun setCurrentPack(code: String) {
