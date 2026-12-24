@@ -3,6 +3,26 @@
 All notable changes to the Snow English server are documented here.
 Format based on [Keep a Changelog](https://keepachangelog.com/); versioning follows [SemVer](https://semver.org/).
 
+## [0.5.0] - 2026-12-24
+
+### Added
+
+- Knowledge import (v0.5.0): admins can create an import from a `.pdf`, `.docx`, `.txt`/`.md` upload (multipart, ≤10 MiB) or pasted text (≤200,000 characters) with a title, level (`primary`/`junior`/`senior`/`college`/`cet4`/`domain`), optional domain and description.
+- Text extraction (`internal/importer`): plain text/Markdown cleanup, DOCX paragraph extraction via `archive/zip` + `encoding/xml`, and text-based PDF extraction via a vendored pure-Go PDF reader (`internal/pdf`, BSD-licensed, from rsc.io/pdf / dslipak/pdf); `.doc` is rejected with a clear message and image-only PDFs report that no text was extracted.
+- Sentence analysis: the import is split into sentences, classified as `short` (≤8 words), `long` (9–20 words) or `hard` (>20 words, ≥3 grammar hits, or ≥14 words with a clause), and each sentence stores its word count, grammar hits and content words. Word frequencies and first-occurrence sentences are tracked per import.
+- Word definitions: each extracted word reuses an existing `words` entry when available, then the `word_translations` cache, then Youdao/MyMemory lookups (4 concurrent, 45 s overall budget, cached on success); words still without a definition are skipped and counted in `skippedWordCount`.
+- Import model: new `knowledge_imports`, `knowledge_sentences` and `knowledge_words` tables; each import owns a hidden word pack `knowledge-<id>` (`word_packs.visible = 0`) whose words are admin-sourced. Publishing flips the pack visible and records `publishedAt`; unpublishing hides it; deleting removes the import, its sentences, word links, pack, words and related `word_progress`.
+- Admin API: `POST /admin/imports` (multipart), `GET /admin/imports`, `GET /admin/imports/{id}`, `GET /admin/imports/{id}/sentences`, `GET /admin/imports/{id}/words`, `POST /admin/imports/{id}/publish`, `POST /admin/imports/{id}/unpublish`, `DELETE /admin/imports/{id}`.
+- Public API: `GET /knowledge` and `GET /knowledge/{id}/sentences` expose only published imports; words are downloaded through the existing `GET /packs/{code}/words`.
+- Admin UI: new 知识导入 tab for uploading/pasting material, reviewing sentence/word analysis, and publishing/unpublishing/deleting imports.
+- Unit tests for the importer, sentence classification/word frequencies, knowledge store lifecycle and admin/public handlers.
+
+### Changed
+
+- `word_packs` gains `visible` (default 1); public `GET /content/manifest` and `GET /packs/{code}/words` only expose visible packs, while admin endpoints still see all.
+- Request body limit for `/api/v1/admin/imports` is raised to 12 MiB (other endpoints stay at 1 MiB).
+- `server/VERSION` bumped to `0.5.0`.
+
 ## [0.4.0] - 2026-12-22
 
 ### Added

@@ -36,6 +36,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.kesry.snowenglish.domain.knowledge.KnowledgeFormat
 
 @Composable
 fun LoadingBox(modifier: Modifier = Modifier) {
@@ -171,14 +172,8 @@ fun SnowTopBar(
     )
 }
 
-/** 词库等级中文名。 */
-fun levelLabel(level: String): String = when (level.trim().lowercase()) {
-    "primary" -> "小学"
-    "junior" -> "初中"
-    "senior" -> "高中"
-    "cet4" -> "CET-4"
-    else -> level.ifBlank { "其他" }
-}
+/** 词库等级中文名（含 college 大学、domain 专业领域；逻辑见 KnowledgeFormat，便于单测）。 */
+fun levelLabel(level: String): String = KnowledgeFormat.levelLabel(level)
 
 /** 单词本状态中文名。 */
 fun statusLabel(status: String): String = when (status.trim().lowercase()) {

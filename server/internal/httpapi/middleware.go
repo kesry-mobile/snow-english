@@ -21,6 +21,23 @@ import (
 // maxBodyBytes is the request body limit enforced by limitBody.
 const maxBodyBytes = 1 << 20 // 1 MiB
 
+// maxImportBodyBytes is the larger request body limit for the knowledge
+// import upload endpoint (POST /api/v1/admin/imports), which accepts files of
+// up to 10 MiB plus the multipart overhead.
+const maxImportBodyBytes = 12 << 20 // 12 MiB
+
+// importUploadPath is the only path allowed to exceed maxBodyBytes. The
+// middleware wraps the root mux, so this is the full request path.
+const importUploadPath = "/api/v1/admin/imports"
+
+// bodyLimitFor returns the request body limit for a request path.
+func bodyLimitFor(path string) int64 {
+	if path == importUploadPath {
+		return maxImportBodyBytes
+	}
+	return maxBodyBytes
+}
+
 type ctxKey int
 
 const (
@@ -148,11 +165,12 @@ func (s *Server) cors(next http.Handler) http.Handler {
 	})
 }
 
-// limitBody caps the request body at 1 MiB.
+// limitBody caps the request body at 1 MiB, except for the knowledge import
+// upload endpoint which is capped at 12 MiB.
 func (s *Server) limitBody(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Body != nil {
-			r.Body = http.MaxBytesReader(w, r.Body, maxBodyBytes)
+			r.Body = http.MaxBytesReader(w, r.Body, bodyLimitFor(r.URL.Path))
 		}
 		next.ServeHTTP(w, r)
 	})

@@ -1052,6 +1052,116 @@ tbody tr:hover td {
   }
 }
 
+/* ---------- 知识导入 ---------- */
+
+.import-file {
+  padding: 6px 8px;
+  font-size: 12.5px;
+}
+
+.import-file::file-selector-button {
+  margin-right: 8px;
+  padding: 4px 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: 7px;
+  background: var(--surface-2);
+  color: var(--text);
+  font-size: 12.5px;
+  cursor: pointer;
+}
+
+.import-level-cell {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+}
+
+.import-detail-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+
+.import-detail-head h3 {
+  margin-bottom: 4px;
+}
+
+.import-detail-head .sub {
+  margin: 0;
+}
+
+.import-summary {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--border);
+}
+
+.import-subsection {
+  padding-top: 16px;
+}
+
+.import-subsection + .import-subsection {
+  margin-top: 16px;
+  border-top: 1px solid var(--border);
+}
+
+.import-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.import-item {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface-2);
+}
+
+.import-item-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.sentence-text {
+  font-size: 13.5px;
+  line-height: 1.6;
+  word-break: break-word;
+}
+
+.word-defs {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.word-def {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 12.5px;
+  line-height: 1.5;
+  word-break: break-word;
+}
+
+.word-pos {
+  color: var(--muted);
+  font-weight: 600;
+  font-style: italic;
+}
+
 /* ---------- 响应式 ---------- */
 
 @media (max-width: 860px) {

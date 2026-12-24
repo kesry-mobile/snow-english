@@ -32,6 +32,7 @@
 | level | TEXT | NOT NULL | `primary` / `junior` / `senior` / `cet4` / `phrase` |
 | version | TEXT | NOT NULL | 内容版本 |
 | sort_order | INTEGER | NOT NULL DEFAULT 0 | 展示顺序 |
+| visible | INTEGER | NOT NULL DEFAULT 1 | 是否对普通用户可见（v0.5.0：导入包草稿为 0） |
 | updated_at | TEXT | NOT NULL | |
 
 ### words
@@ -275,3 +276,60 @@ erDiagram
 | phonetic_us | TEXT | NOT NULL DEFAULT '' | 美式音标 |
 | source | TEXT | NOT NULL | `youdao` / `mymemory` |
 | updated_at | TEXT | NOT NULL | |
+
+
+### knowledge_imports（v0.5.0）
+
+管理员导入的英语资料及其分析统计。详细规则见 [design/knowledge-import.md](design/knowledge-import.md)。
+
+| 字段 | 类型 | 约束 | 说明 |
+| --- | --- | --- | --- |
+| id | INTEGER | PK | |
+| title | TEXT | NOT NULL | 标题（≤200 字符） |
+| level | TEXT | NOT NULL | `primary` / `junior` / `senior` / `college` / `cet4` / `domain` |
+| domain | TEXT | NOT NULL DEFAULT '' | 领域（如 计算机/医学） |
+| description | TEXT | NOT NULL DEFAULT '' | 说明 |
+| source_type | TEXT | NOT NULL | `text` / `txt` / `md` / `docx` / `pdf` |
+| source_name | TEXT | NOT NULL DEFAULT '' | 上传文件名 |
+| status | TEXT | NOT NULL DEFAULT 'draft' | `draft` / `published` |
+| pack_code | TEXT | NOT NULL DEFAULT '' | 导入词库包代码 `knowledge-<id>` |
+| raw_text | TEXT | NOT NULL DEFAULT '' | 提取的原始文本 |
+| sentence_count | INTEGER | NOT NULL DEFAULT 0 | 句子总数 |
+| short_count | INTEGER | NOT NULL DEFAULT 0 | 短句数 |
+| long_count | INTEGER | NOT NULL DEFAULT 0 | 长句数 |
+| hard_count | INTEGER | NOT NULL DEFAULT 0 | 长难句数 |
+| word_count | INTEGER | NOT NULL DEFAULT 0 | 写入词库包的单词数 |
+| skipped_word_count | INTEGER | NOT NULL DEFAULT 0 | 未取到释义而跳过的单词数 |
+| version | TEXT | NOT NULL DEFAULT '' | 内容版本（导入时间戳） |
+| created_by | INTEGER | NOT NULL DEFAULT 0 | 管理员 user id |
+| created_at / updated_at | TEXT | NOT NULL | |
+| published_at | TEXT | NOT NULL DEFAULT '' | 最近一次发布时间；下线时清空 |
+
+### knowledge_sentences（v0.5.0）
+
+| 字段 | 类型 | 约束 | 说明 |
+| --- | --- | --- | --- |
+| id | INTEGER | PK | |
+| import_id | INTEGER | NOT NULL REFERENCES knowledge_imports(id) ON DELETE CASCADE | |
+| position | INTEGER | NOT NULL | 全文句序（从 0 开始） |
+| text | TEXT | NOT NULL | 英文原句 |
+| translation | TEXT | NOT NULL DEFAULT '' | 译文（预留） |
+| kind | TEXT | NOT NULL | `short` / `long` / `hard` |
+| word_count | INTEGER | NOT NULL DEFAULT 0 | 词数 |
+| grammar_json | TEXT | NOT NULL DEFAULT '[]' | `[{code,label,explanation,evidence}]` |
+| words_json | TEXT | NOT NULL DEFAULT '[]' | 内容词 lemma |
+| created_at | TEXT | NOT NULL | |
+| | | INDEX(import_id, kind, position) | |
+
+### knowledge_words（v0.5.0）
+
+| 字段 | 类型 | 约束 | 说明 |
+| --- | --- | --- | --- |
+| id | INTEGER | PK | |
+| import_id | INTEGER | NOT NULL REFERENCES knowledge_imports(id) ON DELETE CASCADE | |
+| word_id | INTEGER | NOT NULL | 导入词库包内的 `words.id` |
+| headword | TEXT | NOT NULL | |
+| frequency | INTEGER | NOT NULL DEFAULT 0 | 全文出现次数 |
+| first_sentence | TEXT | NOT NULL DEFAULT '' | 首次出现的句子 |
+| created_at | TEXT | NOT NULL | |
+| | | INDEX(import_id, frequency DESC) | |

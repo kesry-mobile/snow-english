@@ -98,6 +98,7 @@ var schemaStatements = []string{
 		level TEXT NOT NULL,
 		version TEXT NOT NULL,
 		sort_order INTEGER NOT NULL DEFAULT 0,
+		visible INTEGER NOT NULL DEFAULT 1,
 		updated_at TEXT NOT NULL
 	)`,
 	`CREATE TABLE IF NOT EXISTS words (
@@ -242,6 +243,53 @@ var schemaStatements = []string{
 		version INTEGER PRIMARY KEY,
 		applied_at TEXT NOT NULL
 	)`,
+	`CREATE TABLE IF NOT EXISTS knowledge_imports (
+		id INTEGER PRIMARY KEY AUTOINCREMENT,
+		title TEXT NOT NULL,
+		level TEXT NOT NULL,
+		domain TEXT NOT NULL DEFAULT '',
+		description TEXT NOT NULL DEFAULT '',
+		source_type TEXT NOT NULL,
+		source_name TEXT NOT NULL DEFAULT '',
+		status TEXT NOT NULL DEFAULT 'draft',
+		pack_code TEXT NOT NULL DEFAULT '',
+		raw_text TEXT NOT NULL DEFAULT '',
+		sentence_count INTEGER NOT NULL DEFAULT 0,
+		short_count INTEGER NOT NULL DEFAULT 0,
+		long_count INTEGER NOT NULL DEFAULT 0,
+		hard_count INTEGER NOT NULL DEFAULT 0,
+		word_count INTEGER NOT NULL DEFAULT 0,
+		skipped_word_count INTEGER NOT NULL DEFAULT 0,
+		version TEXT NOT NULL DEFAULT '',
+		created_by INTEGER NOT NULL DEFAULT 0,
+		created_at TEXT NOT NULL,
+		updated_at TEXT NOT NULL,
+		published_at TEXT NOT NULL DEFAULT ''
+	)`,
+	`CREATE INDEX IF NOT EXISTS idx_knowledge_imports_status ON knowledge_imports(status, id)`,
+	`CREATE TABLE IF NOT EXISTS knowledge_sentences (
+		id INTEGER PRIMARY KEY AUTOINCREMENT,
+		import_id INTEGER NOT NULL REFERENCES knowledge_imports(id) ON DELETE CASCADE,
+		position INTEGER NOT NULL,
+		text TEXT NOT NULL,
+		translation TEXT NOT NULL DEFAULT '',
+		kind TEXT NOT NULL,
+		word_count INTEGER NOT NULL DEFAULT 0,
+		grammar_json TEXT NOT NULL DEFAULT '[]',
+		words_json TEXT NOT NULL DEFAULT '[]',
+		created_at TEXT NOT NULL
+	)`,
+	`CREATE INDEX IF NOT EXISTS idx_knowledge_sentences_import ON knowledge_sentences(import_id, kind, position)`,
+	`CREATE TABLE IF NOT EXISTS knowledge_words (
+		id INTEGER PRIMARY KEY AUTOINCREMENT,
+		import_id INTEGER NOT NULL REFERENCES knowledge_imports(id) ON DELETE CASCADE,
+		word_id INTEGER NOT NULL,
+		headword TEXT NOT NULL,
+		frequency INTEGER NOT NULL DEFAULT 0,
+		first_sentence TEXT NOT NULL DEFAULT '',
+		created_at TEXT NOT NULL
+	)`,
+	`CREATE INDEX IF NOT EXISTS idx_knowledge_words_import ON knowledge_words(import_id, frequency DESC, id)`,
 }
 
 func (s *Store) migrate(ctx context.Context) error {
@@ -267,6 +315,7 @@ func (s *Store) migrate(ctx context.Context) error {
 		{"sentences", "text_hash", `ALTER TABLE sentences ADD COLUMN text_hash TEXT NOT NULL DEFAULT ''`},
 		{"word_progress", "snoozed_until", `ALTER TABLE word_progress ADD COLUMN snoozed_until TEXT`},
 		{"wordbook", "snoozed_until", `ALTER TABLE wordbook ADD COLUMN snoozed_until TEXT`},
+		{"word_packs", "visible", `ALTER TABLE word_packs ADD COLUMN visible INTEGER NOT NULL DEFAULT 1`},
 	}
 	for _, c := range columns {
 		exists, err := s.columnExists(ctx, c.table, c.column)
@@ -286,7 +335,7 @@ func (s *Store) migrate(ctx context.Context) error {
 		return fmt.Errorf("migrate create text_hash index: %w", err)
 	}
 	now := time.Now().UTC().Format(time.RFC3339)
-	for _, version := range []int{1, 2, 3, 4, 5} {
+	for _, version := range []int{1, 2, 3, 4, 5, 6} {
 		if _, err := s.db.ExecContext(ctx, `INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES(?, ?)`, version, now); err != nil {
 			return fmt.Errorf("record migration %d: %w", version, err)
 		}

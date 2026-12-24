@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/kesry-mobile/snow-english/server/internal/config"
+	"github.com/kesry-mobile/snow-english/server/internal/dict"
 	"github.com/kesry-mobile/snow-english/server/internal/model"
 	"github.com/kesry-mobile/snow-english/server/internal/store"
 )
@@ -30,6 +31,10 @@ type Options struct {
 	// optional: when nil (for example when SNOW_ENRICH=false) nothing is
 	// enqueued.
 	Enrich Enricher
+	// Lookup resolves a word's dictionary translation when an admin imports
+	// knowledge material. It is optional: nil uses dict.NewClient().Lookup.
+	// Tests inject a mock here to avoid network access.
+	Lookup dict.LookupFunc
 }
 
 // Enricher queues words that need a dictionary translation. Implementations
@@ -48,6 +53,7 @@ type Server struct {
 	builtAt string
 	limiter *rateLimiter
 	enrich  Enricher
+	lookup  dict.LookupFunc
 }
 
 // New builds the fully wrapped HTTP handler.
@@ -75,6 +81,10 @@ func New(opts Options) http.Handler {
 		builtAt: opts.BuiltAt,
 		limiter: newRateLimiter(opts.Config.LoginRate),
 		enrich:  opts.Enrich,
+		lookup:  opts.Lookup,
+	}
+	if s.lookup == nil {
+		s.lookup = dict.NewClient().Lookup
 	}
 	return s.middleware(s.routes())
 }
@@ -112,6 +122,9 @@ func (s *Server) routes() http.Handler {
 	api.HandleFunc("GET /passages/{id}", s.requireAuth(s.handlePassageDetail))
 	api.HandleFunc("GET /examples", s.requireAuth(s.handleExamples))
 
+	api.HandleFunc("GET /knowledge", s.requireAuth(s.handleKnowledgeList))
+	api.HandleFunc("GET /knowledge/{id}/sentences", s.requireAuth(s.handleKnowledgeSentences))
+
 	api.HandleFunc("GET /admin/overview", s.requireAdmin(s.handleAdminOverview))
 	api.HandleFunc("GET /admin/users", s.requireAdmin(s.handleAdminUsersList))
 	api.HandleFunc("POST /admin/users", s.requireAdmin(s.handleAdminCreateUser))
@@ -132,6 +145,14 @@ func (s *Server) routes() http.Handler {
 	api.HandleFunc("DELETE /admin/grammar/{id}", s.requireAdmin(s.handleAdminDeleteGrammar))
 	api.HandleFunc("GET /admin/settings", s.requireAdmin(s.handleAdminGetSettings))
 	api.HandleFunc("PATCH /admin/settings", s.requireAdmin(s.handleAdminPatchSettings))
+	api.HandleFunc("POST /admin/imports", s.requireAdmin(s.handleAdminImportCreate))
+	api.HandleFunc("GET /admin/imports", s.requireAdmin(s.handleAdminImportsList))
+	api.HandleFunc("GET /admin/imports/{id}", s.requireAdmin(s.handleAdminImportGet))
+	api.HandleFunc("GET /admin/imports/{id}/sentences", s.requireAdmin(s.handleAdminImportSentences))
+	api.HandleFunc("GET /admin/imports/{id}/words", s.requireAdmin(s.handleAdminImportWords))
+	api.HandleFunc("POST /admin/imports/{id}/publish", s.requireAdmin(s.handleAdminImportPublish))
+	api.HandleFunc("POST /admin/imports/{id}/unpublish", s.requireAdmin(s.handleAdminImportUnpublish))
+	api.HandleFunc("DELETE /admin/imports/{id}", s.requireAdmin(s.handleAdminImportDelete))
 
 	api.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, codeNotFound, "接口不存在")

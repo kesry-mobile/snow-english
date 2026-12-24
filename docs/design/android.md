@@ -82,6 +82,7 @@ Login (含服务器地址配置)  ──登录成功──▶  Main (底部导�
 Main tabs:
   首页 Home       ──▶ StudySession (单词学习/复习) ──▶ SessionResult
                   ──▶ QuizMode (选择/默写/填写/综合/听力) ──▶ Quiz
+                  ──▶ KnowledgeList ──▶ KnowledgeDetail
                   ──▶ GrammarList ──▶ GrammarDetail
                   ──▶ Packs (词库下载/选择)
   单词本 Wordbook  ──▶ WordDetail (可选)
@@ -95,7 +96,7 @@ Main tabs:
 - 今日目标进度：`(learned+reviewed)/dailyGoal` 进度条。
 - 今日任务卡片：待复习数、待新学数。
 - 主按钮："开始复习"（有到期词时）/ "开始学习"。
-- 快捷入口：词库、语法、单词本、做题。
+- 快捷入口：学习、复习、语法、单词本、做题、资料。
 
 ### 4.2 学习会话
 
@@ -137,6 +138,14 @@ Main tabs:
 - 连续打卡、最长连续、累计学习词数、已掌握数。
 - 近 7 天柱状图（Compose Canvas 绘制）。
 - 日历热力图（可选 P1）。
+
+### 4.8 知识资料（v0.9.0）
+
+- 入口：首页快捷入口「资料」→ `KnowledgeList`；详情 `KnowledgeDetail`。
+- 列表：`GET /knowledge` 返回管理员已发布的导入（标题、级别/领域、说明、短/长/难句数、词数、词库包状态）；卡片提供「下载单词」（复用 `downloadPack(packCode)`，缓存到 Room 后可离线学习）与「查看句子」。
+- 详情：`GET /knowledge/{id}/sentences?kind=`，筛选 全部 / 短句 / 长句 / 长难句，分页加载；每句展示英文、语法标签、内容词。
+- 知识列表与句子为在线数据（需网络）；已下载单词仍可离线学习、复习与做题。
+- 级别标签：`college` → 大学、`domain` → 专业领域。
 
 ### 4.7 设置
 
@@ -253,3 +262,10 @@ data class SrsState(
   - 下载/合成 MP3 到 `cacheDir/tts`，文件名 `SHA-256(provider|voice|text)`；MediaPlayer 播放，`PlaybackParams` 应用语速/音调；缓存上限约 100 文件/50MB。
 - **回退**：离线、请求失败、超时、文本 >200 字符时回退系统 TTS；stop/shutdown 取消下载与播放并释放资源。
 - **设置页**：模式选择、在线音色、系统音色弹窗列表、语速/音调滑杆、试听。
+
+## 13. 知识资料（v0.9.0）
+
+- 接口：`GET /knowledge`、`GET /knowledge/{id}/sentences`（字段见 docs/api.md §7.5）。
+- 数据：列表与句子不落 Room；单词通过导入词库包 `knowledge-<id>` 走既有词库下载流程缓存。
+- 入口：首页快捷入口「资料」；导航路由 `knowledge`、`knowledge/{id}`。
+- 离线：知识列表/句子需网络，失败时显示可重试错误；已下载单词可离线使用。

@@ -24,6 +24,43 @@
   const SOURCE_LABELS = { seed: '种子', admin: '后台' };
   const REG_LABELS = { open: '开放注册', approval: '注册需审核', closed: '关闭注册' };
 
+  const IMPORT_LEVELS = [
+    { value: 'primary', label: '小学' },
+    { value: 'junior', label: '初中' },
+    { value: 'senior', label: '高中' },
+    { value: 'college', label: '大学' },
+    { value: 'cet4', label: 'CET-4' },
+    { value: 'domain', label: '专业领域' },
+  ];
+  const IMPORT_LEVEL_LABELS = {};
+  for (const level of IMPORT_LEVELS) IMPORT_LEVEL_LABELS[level.value] = level.label;
+  const IMPORT_STATUS_LABELS = { draft: '草稿', published: '已发布' };
+  const IMPORT_SOURCE_LABELS = { text: '粘贴文本', txt: 'TXT', md: 'Markdown', docx: 'Word', pdf: 'PDF' };
+  const SENTENCE_KIND_LABELS = { short: '短句', long: '长句', hard: '长难句' };
+  const IMPORT_FILE_TYPES = ['.pdf', '.docx', '.txt', '.md'];
+  const IMPORT_MAX_FILE_BYTES = 10 * 1024 * 1024;
+  const IMPORT_MAX_TEXT = 200000;
+  const IMPORT_UPLOAD_TIMEOUT_MS = 120000;
+  const IMPORT_SENTENCE_LIMIT = 20;
+  const IMPORT_WORD_LIMIT = 50;
+
+  function createImportsState(seq) {
+    return {
+      items: [],
+      nextCursor: '',
+      status: '',
+      level: '',
+      seq: seq || 0,
+      detail: {
+        openId: 0,
+        summary: null,
+        summarySeq: 0,
+        sentences: { items: [], nextCursor: '', kind: '', seq: 0 },
+        words: { items: [], nextCursor: '', q: '', seq: 0 },
+      },
+    };
+  }
+
   const state = {
     token: '',
     user: null,
@@ -44,6 +81,7 @@
       words: { items: [], nextCursor: '', pack: '', q: '', seq: 0 },
       grammar: { items: [], nextCursor: '', level: '', q: '', seq: 0 },
     },
+    imports: createImportsState(0),
   };
 
   const dom = {
@@ -103,6 +141,38 @@
     grammarTbody: document.getElementById('grammar-tbody'),
     grammarEmpty: document.getElementById('grammar-empty'),
     grammarMoreBtn: document.getElementById('grammar-more-btn'),
+    importsForm: document.getElementById('imports-form'),
+    importsTitle: document.getElementById('imports-title'),
+    importsLevel: document.getElementById('imports-level'),
+    importsDomain: document.getElementById('imports-domain'),
+    importsDescription: document.getElementById('imports-description'),
+    importsFile: document.getElementById('imports-file'),
+    importsText: document.getElementById('imports-text'),
+    importsSubmit: document.getElementById('imports-submit'),
+    importsMessage: document.getElementById('imports-message'),
+    importsRefresh: document.getElementById('imports-refresh'),
+    importsStatus: document.getElementById('imports-status'),
+    importsLevelFilter: document.getElementById('imports-level-filter'),
+    importsCount: document.getElementById('imports-count'),
+    importsTbody: document.getElementById('imports-tbody'),
+    importsEmpty: document.getElementById('imports-empty'),
+    importsMoreBtn: document.getElementById('imports-more-btn'),
+    importDetail: document.getElementById('import-detail'),
+    importDetailTitle: document.getElementById('import-detail-title'),
+    importDetailSub: document.getElementById('import-detail-sub'),
+    importDetailClose: document.getElementById('import-detail-close'),
+    importDetailSummary: document.getElementById('import-detail-summary'),
+    importSentencesFilters: document.getElementById('import-sentences-filters'),
+    importSentencesList: document.getElementById('import-sentences-list'),
+    importSentencesEmpty: document.getElementById('import-sentences-empty'),
+    importSentencesCount: document.getElementById('import-sentences-count'),
+    importSentencesMoreBtn: document.getElementById('import-sentences-more-btn'),
+    importWordsQ: document.getElementById('import-words-q'),
+    importWordsSearchBtn: document.getElementById('import-words-search-btn'),
+    importWordsList: document.getElementById('import-words-list'),
+    importWordsEmpty: document.getElementById('import-words-empty'),
+    importWordsCount: document.getElementById('import-words-count'),
+    importWordsMoreBtn: document.getElementById('import-words-more-btn'),
     settingsForm: document.getElementById('settings-form'),
     settingsSaveBtn: document.getElementById('settings-save-btn'),
     settingsMessage: document.getElementById('settings-message'),
@@ -294,29 +364,36 @@
     const opts = options || {};
     const method = opts.method || 'GET';
     const auth = opts.auth !== false;
+    const isForm = typeof FormData !== 'undefined' && opts.formData instanceof FormData;
     const headers = { Accept: 'application/json' };
-    if (opts.body !== undefined) headers['Content-Type'] = 'application/json';
+    if (opts.body !== undefined && !isForm) headers['Content-Type'] = 'application/json';
     if (auth && state.token) headers.Authorization = 'Bearer ' + state.token;
 
+    const timeoutMs =
+      typeof opts.timeoutMs === 'number' && opts.timeoutMs > 0 ? opts.timeoutMs : 15000;
     const controller = new AbortController();
     const timer = window.setTimeout(function () {
       controller.abort();
-    }, 15000);
+    }, timeoutMs);
 
     let response;
     try {
       response = await fetch(API_BASE + path, {
         method: method,
         headers: headers,
-        body: opts.body === undefined ? undefined : JSON.stringify(opts.body),
+        // FormData 由浏览器自动设置 multipart boundary，不能手动设置 Content-Type。
+        body: isForm ? opts.formData : opts.body === undefined ? undefined : JSON.stringify(opts.body),
         signal: controller.signal,
       });
     } catch (error) {
       window.clearTimeout(timer);
       const aborted = error && error.name === 'AbortError';
-      throw new ApiError(aborted ? '请求超时，请稍后重试' : '网络请求失败，请检查服务是否运行', {
-        code: 'NETWORK_ERROR',
-      });
+      throw new ApiError(
+        aborted
+          ? opts.timeoutMessage || '请求超时，请稍后重试'
+          : '网络请求失败，请检查服务是否运行',
+        { code: 'NETWORK_ERROR' },
+      );
     }
     window.clearTimeout(timer);
 
@@ -387,12 +464,14 @@
       words: { items: [], nextCursor: '', pack: '', q: '', seq: state.content.words.seq + 1 },
       grammar: { items: [], nextCursor: '', level: '', q: '', seq: state.content.grammar.seq + 1 },
     };
+    state.imports = createImportsState(state.imports.seq + 1);
     const tables = [
       dom.usersTbody,
       dom.passagesTbody,
       dom.wordbookTbody,
       dom.wordsTbody,
       dom.grammarTbody,
+      dom.importsTbody,
     ];
     for (const tbody of tables) tbody.replaceChildren();
     dom.overviewContent.replaceChildren();
@@ -409,6 +488,7 @@
     dom.settingsCurrent.textContent = '—';
     const radios = document.querySelectorAll('input[name="registration-mode"]');
     for (const radio of radios) radio.checked = false;
+    resetImportsUi();
     updateTopbar();
   }
 
@@ -670,6 +750,8 @@
       void loadSubmissions();
     } else if (view === 'content') {
       void loadContent();
+    } else if (view === 'imports') {
+      void loadImports(true);
     } else if (view === 'settings') {
       void loadSettings();
     }
@@ -2041,6 +2123,759 @@
   }
 
   // -------------------------------------------------------------------------
+  // 知识导入
+  // -------------------------------------------------------------------------
+
+  function statCard(label, value) {
+    return el('div', { className: 'stat-card' }, [
+      el('span', {
+        className: 'stat-value',
+        text: value === undefined || value === null ? '0' : String(value),
+      }),
+      el('span', { className: 'stat-label', text: label }),
+    ]);
+  }
+
+  function importLevelLabel(level) {
+    return IMPORT_LEVEL_LABELS[level] || level || '—';
+  }
+
+  function importLevelDomainText(item) {
+    const data = item || {};
+    const level = importLevelLabel(data.level);
+    return data.domain ? level + ' · ' + data.domain : level;
+  }
+
+  function importStatusPill(status) {
+    const label = IMPORT_STATUS_LABELS[status] || status || '—';
+    return pill(label, status === 'published' ? 'ok' : 'muted');
+  }
+
+  function showImportsMessage(message) {
+    dom.importsMessage.textContent = message || '';
+    dom.importsMessage.hidden = !message;
+  }
+
+  function validateImportForm() {
+    const title = dom.importsTitle.value.trim();
+    const level = dom.importsLevel.value;
+    const domain = dom.importsDomain.value.trim();
+    const description = dom.importsDescription.value.trim();
+    const text = dom.importsText.value;
+    const file = dom.importsFile.files && dom.importsFile.files[0] ? dom.importsFile.files[0] : null;
+
+    if (!title) return { error: '请填写标题' };
+    if (title.length > 200) return { error: '标题不能超过 200 个字符' };
+    if (
+      !IMPORT_LEVELS.some(function (item) {
+        return item.value === level;
+      })
+    ) {
+      return { error: '请选择有效的级别' };
+    }
+    if (level === 'domain' && !domain) return { error: '级别为“专业领域”时必须填写领域' };
+    if (domain.length > 100) return { error: '领域不能超过 100 个字符' };
+    if (description.length > 1000) return { error: '说明不能超过 1000 个字符' };
+    if (!file && !text.trim()) return { error: '请上传文件或粘贴文本（至少提供一项）' };
+
+    if (file) {
+      const name = String(file.name || '').toLowerCase();
+      const supported = IMPORT_FILE_TYPES.some(function (ext) {
+        return name.endsWith(ext);
+      });
+      if (!supported) return { error: '仅支持 .pdf、.docx、.txt、.md 文件' };
+      if (file.size > IMPORT_MAX_FILE_BYTES) return { error: '文件不能超过 10 MiB' };
+    } else if (text.length > IMPORT_MAX_TEXT) {
+      return { error: '粘贴文本不能超过 200,000 个字符' };
+    }
+
+    return {
+      title: title,
+      level: level,
+      domain: domain,
+      description: description,
+      text: text,
+      file: file,
+    };
+  }
+
+  async function handleImportSubmit(event) {
+    event.preventDefault();
+    if (dom.importsSubmit.disabled) return;
+    showImportsMessage('');
+    const checked = validateImportForm();
+    if (checked.error) {
+      showImportsMessage(checked.error);
+      toast(checked.error, 'error');
+      return;
+    }
+
+    const formData = new FormData();
+    formData.append('title', checked.title);
+    formData.append('level', checked.level);
+    if (checked.domain) formData.append('domain', checked.domain);
+    if (checked.description) formData.append('description', checked.description);
+    if (checked.file) {
+      formData.append('file', checked.file, checked.file.name);
+    } else {
+      formData.append('text', checked.text);
+    }
+
+    dom.importsSubmit.disabled = true;
+    dom.importsSubmit.textContent = '分析中…';
+    try {
+      const data = await api('/admin/imports', {
+        method: 'POST',
+        formData: formData,
+        timeoutMs: IMPORT_UPLOAD_TIMEOUT_MS,
+        timeoutMessage: '分析超时（超过 120 秒），请稍后重试或改用更小的文件',
+      });
+      dom.importsForm.reset();
+      showImportsMessage('');
+      if (data && typeof data.sentenceCount === 'number') {
+        const skipped = data.skippedWordCount || 0;
+        toast(
+          '导入完成：' +
+            (data.sentenceCount || 0) +
+            ' 句，' +
+            (data.wordCount || 0) +
+            ' 个单词' +
+            (skipped ? '，跳过 ' + skipped + ' 个' : ''),
+          'success',
+        );
+      } else {
+        toast('导入完成', 'success');
+      }
+      await loadImports(true);
+      void loadOverview();
+    } catch (error) {
+      if (error && error.silent) return;
+      const message = error && error.message ? error.message : '导入失败，请稍后重试';
+      showImportsMessage(message);
+      toast(message, 'error');
+    } finally {
+      dom.importsSubmit.disabled = false;
+      dom.importsSubmit.textContent = '提交并分析';
+    }
+  }
+
+  function renderImports() {
+    const list = state.imports.items;
+    dom.importsTbody.replaceChildren();
+    if (list.length === 0) {
+      dom.importsEmpty.hidden = false;
+      dom.importsMoreBtn.hidden = true;
+      dom.importsCount.textContent = '共 0 条';
+      return;
+    }
+    dom.importsEmpty.hidden = true;
+    for (const item of list) {
+      const isPublished = item.status === 'published';
+      const actions = el('div', { className: 'cell-actions' }, [
+        actionButton('查看', '', function () {
+          void openImportDetail(item.id);
+        }),
+        isPublished
+          ? actionButton('下线', 'warn', function () {
+              void unpublishImport(item);
+            })
+          : actionButton('发布', 'primary', function () {
+              void publishImport(item);
+            }),
+        actionButton('删除', 'danger', function () {
+          void deleteImport(item);
+        }),
+      ]);
+      dom.importsTbody.append(
+        el('tr', {}, [
+          el('td', { text: dash(item.id) }),
+          el('td', {}, [
+            el('div', { className: 'cell-main', text: dash(item.title) }),
+            item.description
+              ? el('div', {
+                  className: 'cell-sub',
+                  text: truncate(item.description, 60),
+                  title: item.description,
+                })
+              : null,
+          ]),
+          el('td', {}, [
+            el('div', { className: 'import-level-cell' }, [
+              pill(importLevelLabel(item.level), 'info'),
+              item.domain ? el('span', { className: 'cell-sub', text: item.domain }) : null,
+            ]),
+          ]),
+          el('td', {}, [importStatusPill(item.status)]),
+          el('td', {
+            text:
+              (item.shortCount || 0) +
+              ' / ' +
+              (item.longCount || 0) +
+              ' / ' +
+              (item.hardCount || 0),
+            title: '共 ' + (item.sentenceCount || 0) + ' 句',
+          }),
+          el('td', {
+            text: String(item.wordCount || 0),
+            title: '跳过 ' + (item.skippedWordCount || 0) + ' 个单词',
+          }),
+          el('td', { text: formatTime(item.createdAt) }),
+          el('td', {}, [actions]),
+        ]),
+      );
+    }
+    dom.importsCount.textContent =
+      '共 ' + list.length + ' 条' + (state.imports.nextCursor ? '（还有更多）' : '');
+    dom.importsMoreBtn.hidden = !state.imports.nextCursor;
+  }
+
+  async function loadImports(reset) {
+    const isReset = reset !== false;
+    if (isReset) {
+      state.imports.status = dom.importsStatus.value;
+      state.imports.level = dom.importsLevelFilter.value;
+      state.imports.items = [];
+      state.imports.nextCursor = '';
+    }
+    const seq = ++state.imports.seq;
+    const params = new URLSearchParams({ limit: String(PAGE_LIMIT) });
+    if (state.imports.status) params.set('status', state.imports.status);
+    if (state.imports.level) params.set('level', state.imports.level);
+    if (!isReset && state.imports.nextCursor) params.set('cursor', state.imports.nextCursor);
+    if (isReset) {
+      dom.importsTbody.replaceChildren(
+        el('tr', {}, [
+          el('td', { className: 'table-loading', attrs: { colspan: '8' }, text: '加载中…' }),
+        ]),
+      );
+      dom.importsEmpty.hidden = true;
+    }
+    try {
+      const data = await api('/admin/imports?' + params.toString());
+      if (seq !== state.imports.seq) return;
+      const items = Array.isArray(data && data.items) ? data.items : [];
+      state.imports.items = isReset ? items : state.imports.items.concat(items);
+      state.imports.nextCursor = (data && data.nextCursor) || '';
+      renderImports();
+    } catch (error) {
+      if (seq !== state.imports.seq) return;
+      showError(error);
+      if (isReset) {
+        state.imports.items = [];
+        state.imports.nextCursor = '';
+        renderImports();
+      }
+    }
+  }
+
+  async function publishImport(item) {
+    const title = item.title || '导入 #' + item.id;
+    const ok = await confirmDialog({
+      title: '发布导入',
+      message: '发布《' + title + '》？发布后普通用户可查看句子，并可下载对应的词库包。',
+      confirmLabel: '发布',
+    });
+    if (!ok) return;
+    try {
+      await api('/admin/imports/' + item.id + '/publish', { method: 'POST' });
+      toast('导入已发布', 'success');
+      await loadImports(true);
+      void loadOverview();
+      if (state.imports.detail.openId === item.id) void loadImportSummary(item.id);
+    } catch (error) {
+      showError(error);
+    }
+  }
+
+  async function unpublishImport(item) {
+    const title = item.title || '导入 #' + item.id;
+    const ok = await confirmDialog({
+      title: '下线导入',
+      message:
+        '下线《' + title + '》？下线后普通用户将不再看到该资料，已下载的单词不受影响。',
+      confirmLabel: '下线',
+    });
+    if (!ok) return;
+    try {
+      await api('/admin/imports/' + item.id + '/unpublish', { method: 'POST' });
+      toast('导入已下线', 'success');
+      await loadImports(true);
+      void loadOverview();
+      if (state.imports.detail.openId === item.id) void loadImportSummary(item.id);
+    } catch (error) {
+      showError(error);
+    }
+  }
+
+  async function deleteImport(item) {
+    const title = item.title || '导入 #' + item.id;
+    const ok = await confirmDialog({
+      title: '删除导入',
+      message:
+        '删除导入《' +
+        title +
+        '》？其句子、导入词库包及对应的学习进度会一并删除，且不可恢复。',
+      confirmLabel: '删除',
+      danger: true,
+    });
+    if (!ok) return;
+    try {
+      await api('/admin/imports/' + item.id, { method: 'DELETE' });
+      toast('导入已删除', 'success');
+      if (state.imports.detail.openId === item.id) closeImportDetail();
+      await loadImports(true);
+      void loadOverview();
+    } catch (error) {
+      showError(error);
+    }
+  }
+
+  function setImportSentenceKind(kind) {
+    state.imports.detail.sentences.kind = kind || '';
+    const buttons = dom.importSentencesFilters.querySelectorAll('.seg-btn');
+    for (const btn of buttons) {
+      const active = (btn.getAttribute('data-kind') || '') === state.imports.detail.sentences.kind;
+      btn.classList.toggle('active', active);
+      btn.setAttribute('aria-selected', active ? 'true' : 'false');
+    }
+  }
+
+  function closeImportDetail() {
+    state.imports.detail.openId = 0;
+    state.imports.detail.summary = null;
+    state.imports.detail.summarySeq += 1;
+    state.imports.detail.sentences.seq += 1;
+    state.imports.detail.sentences.items = [];
+    state.imports.detail.sentences.nextCursor = '';
+    state.imports.detail.words.seq += 1;
+    state.imports.detail.words.items = [];
+    state.imports.detail.words.nextCursor = '';
+    state.imports.detail.words.q = '';
+    setImportSentenceKind('');
+    dom.importDetail.hidden = true;
+    dom.importDetailTitle.textContent = '导入详情';
+    dom.importDetailSub.textContent = '';
+    dom.importDetailSummary.replaceChildren();
+    dom.importSentencesList.replaceChildren();
+    dom.importSentencesEmpty.hidden = true;
+    dom.importSentencesCount.textContent = '';
+    dom.importSentencesMoreBtn.hidden = true;
+    dom.importWordsQ.value = '';
+    dom.importWordsList.replaceChildren();
+    dom.importWordsEmpty.hidden = true;
+    dom.importWordsCount.textContent = '';
+    dom.importWordsMoreBtn.hidden = true;
+  }
+
+  async function openImportDetail(id) {
+    const importId = Number(id);
+    if (!importId) return;
+    state.imports.detail.openId = importId;
+    state.imports.detail.summary = null;
+    state.imports.detail.sentences.items = [];
+    state.imports.detail.sentences.nextCursor = '';
+    state.imports.detail.words.items = [];
+    state.imports.detail.words.nextCursor = '';
+    state.imports.detail.words.q = '';
+    dom.importWordsQ.value = '';
+    setImportSentenceKind('');
+    dom.importDetail.hidden = false;
+    dom.importDetailTitle.textContent = '导入详情 #' + importId;
+    dom.importDetailSub.textContent = '加载中…';
+    dom.importDetailSummary.replaceChildren(
+      el('div', { className: 'loading', text: '加载摘要中…' }),
+    );
+    dom.importSentencesList.replaceChildren(
+      el('div', { className: 'loading', text: '加载句子中…' }),
+    );
+    dom.importSentencesEmpty.hidden = true;
+    dom.importSentencesCount.textContent = '';
+    dom.importSentencesMoreBtn.hidden = true;
+    dom.importWordsList.replaceChildren(el('div', { className: 'loading', text: '加载单词中…' }));
+    dom.importWordsEmpty.hidden = true;
+    dom.importWordsCount.textContent = '';
+    dom.importWordsMoreBtn.hidden = true;
+    if (typeof dom.importDetail.scrollIntoView === 'function') {
+      dom.importDetail.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+    await Promise.all([
+      loadImportSummary(importId),
+      loadImportSentences(true),
+      loadImportWords(true),
+    ]);
+  }
+
+  async function loadImportSummary(id) {
+    const importId = Number(id) || state.imports.detail.openId;
+    if (!importId) return;
+    const seq = ++state.imports.detail.summarySeq;
+    try {
+      const data = await api('/admin/imports/' + importId);
+      if (seq !== state.imports.detail.summarySeq || state.imports.detail.openId !== importId) {
+        return;
+      }
+      state.imports.detail.summary = data || null;
+      renderImportSummary();
+    } catch (error) {
+      if (seq !== state.imports.detail.summarySeq || state.imports.detail.openId !== importId) {
+        return;
+      }
+      showError(error);
+      if (state.imports.detail.openId === importId) {
+        dom.importDetailSummary.replaceChildren(
+          el('div', { className: 'empty', text: '摘要加载失败，请稍后重试' }),
+        );
+      }
+    }
+  }
+
+  function renderImportSummary() {
+    const item = state.imports.detail.summary;
+    if (!item) {
+      dom.importDetailSummary.replaceChildren();
+      return;
+    }
+    dom.importDetailTitle.textContent =
+      '导入详情 #' + dash(item.id) + ' · ' + (item.title || '未命名');
+    dom.importDetailSub.textContent =
+      importLevelDomainText(item) +
+      ' · ' +
+      (IMPORT_STATUS_LABELS[item.status] || item.status || '—');
+    const stats = el('div', { className: 'stat-cards' }, [
+      statCard('句子总数', item.sentenceCount),
+      statCard('短句', item.shortCount),
+      statCard('长句', item.longCount),
+      statCard('长难句', item.hardCount),
+      statCard('单词数', item.wordCount),
+      statCard('跳过单词', item.skippedWordCount),
+    ]);
+    const sourceLabel = IMPORT_SOURCE_LABELS[item.sourceType] || item.sourceType || '—';
+    const sourceText =
+      item.sourceName && item.sourceName !== sourceLabel
+        ? sourceLabel + ' · ' + item.sourceName
+        : sourceLabel;
+    const meta = detailList([
+      ['导入 ID', item.id],
+      ['标题', item.title || '—'],
+      ['级别 / 领域', importLevelDomainText(item)],
+      ['状态', IMPORT_STATUS_LABELS[item.status] || item.status],
+      ['来源文件', sourceText],
+      ['词库包', item.packCode || '—'],
+      ['内容版本', item.version || '—'],
+      ['创建时间', formatTime(item.createdAt)],
+      ['更新时间', formatTime(item.updatedAt)],
+      ['发布时间', item.publishedAt ? formatTime(item.publishedAt) : '—'],
+      ['说明', item.description || '—'],
+    ]);
+    dom.importDetailSummary.replaceChildren(stats, meta);
+  }
+
+  function normalizeGrammar(raw) {
+    let value = raw;
+    if (typeof value === 'string') {
+      if (!value.trim()) return [];
+      try {
+        value = JSON.parse(value);
+      } catch (error) {
+        return [];
+      }
+    }
+    if (!Array.isArray(value)) return [];
+    const list = [];
+    for (const item of value) {
+      if (item === null || item === undefined) continue;
+      if (typeof item === 'string') {
+        if (item.trim()) list.push({ label: item.trim(), title: item.trim() });
+        continue;
+      }
+      if (typeof item === 'object') {
+        const label = item.label || item.code || '';
+        if (!label) continue;
+        list.push({
+          label: String(label),
+          title: [item.explanation, item.evidence].filter(Boolean).join(' · ') || String(label),
+        });
+      }
+    }
+    return list;
+  }
+
+  function normalizeWords(raw) {
+    let value = raw;
+    if (typeof value === 'string') {
+      if (!value.trim()) return [];
+      try {
+        value = JSON.parse(value);
+      } catch (error) {
+        return [];
+      }
+    }
+    if (!Array.isArray(value)) return [];
+    const list = [];
+    for (const item of value) {
+      if (typeof item === 'string') {
+        if (item.trim()) list.push(item.trim());
+      } else if (item && typeof item === 'object') {
+        const word = item.headword || item.word || '';
+        if (word) list.push(String(word));
+      }
+    }
+    return list;
+  }
+
+  function normalizeDefinitions(raw) {
+    let value = raw;
+    if (typeof value === 'string') {
+      if (!value.trim()) return [];
+      try {
+        value = JSON.parse(value);
+      } catch (error) {
+        return [];
+      }
+    }
+    if (!Array.isArray(value)) return [];
+    const list = [];
+    for (const item of value) {
+      if (typeof item === 'string') {
+        if (item.trim()) list.push({ pos: '', meaning: item.trim() });
+        continue;
+      }
+      if (item && typeof item === 'object') {
+        const pos = item.pos ? String(item.pos) : '';
+        const meaning = item.meaning ? String(item.meaning) : '';
+        if (pos || meaning) list.push({ pos: pos, meaning: meaning });
+      }
+    }
+    return list;
+  }
+
+  function renderSentenceItem(sentence) {
+    const kind = sentence.kind || '';
+    const kindLabel = SENTENCE_KIND_LABELS[kind] || kind || '—';
+    const kindTone = kind === 'hard' ? 'danger' : kind === 'long' ? 'warn' : 'ok';
+    const children = [
+      el('div', { className: 'import-item-head' }, [
+        el('span', { className: 'cell-sub', text: '#' + dash(sentence.position) }),
+        pill(kindLabel, kindTone),
+        el('span', { className: 'cell-sub', text: (sentence.wordCount || 0) + ' 词' }),
+      ]),
+      el('div', { className: 'sentence-text', text: dash(sentence.text) }),
+    ];
+    if (sentence.translation) {
+      children.push(el('div', { className: 'cell-sub', text: sentence.translation }));
+    }
+    const grammar = normalizeGrammar(sentence.grammar);
+    if (grammar.length > 0) {
+      children.push(
+        el(
+          'div',
+          { className: 'tags' },
+          grammar.map(function (item) {
+            return el('span', { className: 'tag', text: item.label, title: item.title });
+          }),
+        ),
+      );
+    }
+    const words = normalizeWords(sentence.words);
+    if (words.length > 0) {
+      children.push(el('div', { className: 'cell-sub', text: '内容词：' + words.join('、') }));
+    }
+    return el('div', { className: 'import-item' }, children);
+  }
+
+  function renderImportSentences() {
+    const detail = state.imports.detail;
+    const list = detail.sentences.items;
+    dom.importSentencesList.replaceChildren();
+    if (list.length === 0) {
+      dom.importSentencesEmpty.hidden = false;
+      dom.importSentencesMoreBtn.hidden = true;
+      dom.importSentencesCount.textContent = '共 0 句';
+      return;
+    }
+    dom.importSentencesEmpty.hidden = true;
+    for (const sentence of list) {
+      dom.importSentencesList.append(renderSentenceItem(sentence));
+    }
+    dom.importSentencesCount.textContent =
+      '共 ' + list.length + ' 句' + (detail.sentences.nextCursor ? '（还有更多）' : '');
+    dom.importSentencesMoreBtn.hidden = !detail.sentences.nextCursor;
+  }
+
+  async function loadImportSentences(reset) {
+    const isReset = reset !== false;
+    const importId = state.imports.detail.openId;
+    if (!importId) return;
+    if (isReset) {
+      state.imports.detail.sentences.items = [];
+      state.imports.detail.sentences.nextCursor = '';
+    }
+    const seq = ++state.imports.detail.sentences.seq;
+    const params = new URLSearchParams({ limit: String(IMPORT_SENTENCE_LIMIT) });
+    if (state.imports.detail.sentences.kind) {
+      params.set('kind', state.imports.detail.sentences.kind);
+    }
+    if (!isReset && state.imports.detail.sentences.nextCursor) {
+      params.set('cursor', state.imports.detail.sentences.nextCursor);
+    }
+    if (isReset) {
+      dom.importSentencesList.replaceChildren(
+        el('div', { className: 'loading', text: '加载句子中…' }),
+      );
+      dom.importSentencesEmpty.hidden = true;
+      dom.importSentencesMoreBtn.hidden = true;
+    }
+    try {
+      const data = await api('/admin/imports/' + importId + '/sentences?' + params.toString());
+      if (
+        seq !== state.imports.detail.sentences.seq ||
+        state.imports.detail.openId !== importId
+      ) {
+        return;
+      }
+      const items = Array.isArray(data && data.items) ? data.items : [];
+      state.imports.detail.sentences.items = isReset
+        ? items
+        : state.imports.detail.sentences.items.concat(items);
+      state.imports.detail.sentences.nextCursor = (data && data.nextCursor) || '';
+      renderImportSentences();
+    } catch (error) {
+      if (
+        seq !== state.imports.detail.sentences.seq ||
+        state.imports.detail.openId !== importId
+      ) {
+        return;
+      }
+      showError(error);
+      if (isReset) {
+        state.imports.detail.sentences.items = [];
+        state.imports.detail.sentences.nextCursor = '';
+        renderImportSentences();
+      }
+    }
+  }
+
+  function renderImportWordItem(word) {
+    const headword = word.headword || '#' + dash(word.wordId);
+    const children = [
+      el('div', { className: 'import-item-head' }, [
+        el('span', { className: 'cell-main', text: headword }),
+        pill('出现 ' + (word.frequency || 0) + ' 次', 'info'),
+        el('span', { className: 'cell-sub', text: 'wordId ' + dash(word.wordId) }),
+      ]),
+    ];
+    const phoneticParts = [];
+    if (word.phoneticUk) phoneticParts.push('英 ' + word.phoneticUk);
+    if (word.phoneticUs) phoneticParts.push('美 ' + word.phoneticUs);
+    const metaParts = [];
+    if (phoneticParts.length > 0) metaParts.push(phoneticParts.join('  '));
+    if (word.partOfSpeech) metaParts.push('词性 ' + word.partOfSpeech);
+    if (metaParts.length > 0) {
+      children.push(el('div', { className: 'cell-sub', text: metaParts.join(' · ') }));
+    }
+    const definitions = normalizeDefinitions(word.definitions);
+    if (definitions.length > 0) {
+      children.push(
+        el(
+          'div',
+          { className: 'word-defs' },
+          definitions.map(function (def) {
+            return el('div', { className: 'word-def' }, [
+              def.pos ? el('span', { className: 'word-pos', text: def.pos }) : null,
+              el('span', { text: def.meaning || '—' }),
+            ]);
+          }),
+        ),
+      );
+    } else {
+      children.push(el('div', { className: 'cell-sub', text: '暂无释义' }));
+    }
+    if (word.firstSentence) {
+      children.push(el('div', { className: 'cell-sub', text: '首次出现：' + word.firstSentence }));
+    }
+    return el('div', { className: 'import-item' }, children);
+  }
+
+  function renderImportWords() {
+    const detail = state.imports.detail;
+    const list = detail.words.items;
+    dom.importWordsList.replaceChildren();
+    if (list.length === 0) {
+      dom.importWordsEmpty.hidden = false;
+      dom.importWordsMoreBtn.hidden = true;
+      dom.importWordsCount.textContent = '共 0 个单词';
+      return;
+    }
+    dom.importWordsEmpty.hidden = true;
+    for (const word of list) {
+      dom.importWordsList.append(renderImportWordItem(word));
+    }
+    dom.importWordsCount.textContent =
+      '共 ' + list.length + ' 个单词' + (detail.words.nextCursor ? '（还有更多）' : '');
+    dom.importWordsMoreBtn.hidden = !detail.words.nextCursor;
+  }
+
+  async function loadImportWords(reset) {
+    const isReset = reset !== false;
+    const importId = state.imports.detail.openId;
+    if (!importId) return;
+    if (isReset) {
+      state.imports.detail.words.q = dom.importWordsQ.value.trim();
+      state.imports.detail.words.items = [];
+      state.imports.detail.words.nextCursor = '';
+    }
+    const seq = ++state.imports.detail.words.seq;
+    const params = new URLSearchParams({ limit: String(IMPORT_WORD_LIMIT) });
+    if (state.imports.detail.words.q) params.set('q', state.imports.detail.words.q);
+    if (!isReset && state.imports.detail.words.nextCursor) {
+      params.set('cursor', state.imports.detail.words.nextCursor);
+    }
+    if (isReset) {
+      dom.importWordsList.replaceChildren(
+        el('div', { className: 'loading', text: '加载单词中…' }),
+      );
+      dom.importWordsEmpty.hidden = true;
+      dom.importWordsMoreBtn.hidden = true;
+    }
+    try {
+      const data = await api('/admin/imports/' + importId + '/words?' + params.toString());
+      if (seq !== state.imports.detail.words.seq || state.imports.detail.openId !== importId) {
+        return;
+      }
+      const items = Array.isArray(data && data.items) ? data.items : [];
+      state.imports.detail.words.items = isReset
+        ? items
+        : state.imports.detail.words.items.concat(items);
+      state.imports.detail.words.nextCursor = (data && data.nextCursor) || '';
+      renderImportWords();
+    } catch (error) {
+      if (seq !== state.imports.detail.words.seq || state.imports.detail.openId !== importId) {
+        return;
+      }
+      showError(error);
+      if (isReset) {
+        state.imports.detail.words.items = [];
+        state.imports.detail.words.nextCursor = '';
+        renderImportWords();
+      }
+    }
+  }
+
+  function resetImportsUi() {
+    dom.importsTbody.replaceChildren();
+    dom.importsEmpty.hidden = true;
+    dom.importsMoreBtn.hidden = true;
+    dom.importsCount.textContent = '';
+    dom.importsStatus.value = '';
+    dom.importsLevelFilter.value = '';
+    dom.importsForm.reset();
+    showImportsMessage('');
+    dom.importsSubmit.disabled = false;
+    dom.importsSubmit.textContent = '提交并分析';
+    closeImportDetail();
+  }
+
+  // -------------------------------------------------------------------------
   // 设置
   // -------------------------------------------------------------------------
 
@@ -2211,6 +3046,44 @@
     });
     dom.grammarMoreBtn.addEventListener('click', function () {
       void loadGrammar(false);
+    });
+
+    dom.importsForm.addEventListener('submit', handleImportSubmit);
+    dom.importsRefresh.addEventListener('click', function () {
+      void loadImports(true);
+    });
+    dom.importsStatus.addEventListener('change', function () {
+      void loadImports(true);
+    });
+    dom.importsLevelFilter.addEventListener('change', function () {
+      void loadImports(true);
+    });
+    dom.importsMoreBtn.addEventListener('click', function () {
+      void loadImports(false);
+    });
+    dom.importDetailClose.addEventListener('click', closeImportDetail);
+    const sentenceFilterButtons = dom.importSentencesFilters.querySelectorAll('.seg-btn');
+    for (const btn of sentenceFilterButtons) {
+      btn.addEventListener('click', function () {
+        if (!state.imports.detail.openId) return;
+        setImportSentenceKind(btn.getAttribute('data-kind') || '');
+        void loadImportSentences(true);
+      });
+    }
+    dom.importSentencesMoreBtn.addEventListener('click', function () {
+      void loadImportSentences(false);
+    });
+    dom.importWordsSearchBtn.addEventListener('click', function () {
+      void loadImportWords(true);
+    });
+    dom.importWordsQ.addEventListener('keydown', function (event) {
+      if (event.key === 'Enter') {
+        event.preventDefault();
+        void loadImportWords(true);
+      }
+    });
+    dom.importWordsMoreBtn.addEventListener('click', function () {
+      void loadImportWords(false);
     });
 
     dom.settingsForm.addEventListener('submit', handleSaveSettings);

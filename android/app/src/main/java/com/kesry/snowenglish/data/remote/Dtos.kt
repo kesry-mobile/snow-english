@@ -322,3 +322,50 @@ data class PriorityResponse(
     val words: List<PriorityWordDto> = emptyList(),
     val sentences: List<PrioritySentenceDto> = emptyList(),
 )
+
+// ── 知识资料（v0.9.0，GET /knowledge、GET /knowledge/{id}/sentences） ───
+// 字段见 docs/design/knowledge-import.md 第 6 节与 docs/api.md 7.5。
+
+@Serializable
+data class KnowledgeImportDto(
+    val id: Long = 0,
+    val title: String = "",
+    val level: String = "",
+    val domain: String = "",
+    val description: String = "",
+    val packCode: String = "",
+    val sentenceCount: Int = 0,
+    val shortCount: Int = 0,
+    val longCount: Int = 0,
+    val hardCount: Int = 0,
+    val wordCount: Int = 0,
+    val version: String = "",
+    val updatedAt: String = "",
+    val publishedAt: String = "",
+)
+
+@Serializable
+data class KnowledgeSentenceDto(
+    val id: Long = 0,
+    val position: Int = 0,
+    val text: String = "",
+    val translation: String = "",
+    val kind: String = "",
+    val wordCount: Int = 0,
+    /** 语法标签：复用例句的语法结构（code/label/explanation/evidence）。 */
+    val grammar: List<ExampleGrammarDto> = emptyList(),
+    /** 内容词 lemma 列表。 */
+    val words: List<String> = emptyList(),
+)
+
+@Serializable
+data class KnowledgeListResponse(
+    val items: List<KnowledgeImportDto> = emptyList(),
+    val nextCursor: String = "",
+)
+
+@Serializable
+data class KnowledgeSentencesResponse(
+    val items: List<KnowledgeSentenceDto> = emptyList(),
+    val nextCursor: String = "",
+)

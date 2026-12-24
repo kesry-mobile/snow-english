@@ -1,5 +1,6 @@
 package com.kesry.snowenglish.ui.nav
 
+import android.net.Uri
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
@@ -45,6 +46,8 @@ import com.kesry.snowenglish.ui.containerViewModel
 import com.kesry.snowenglish.ui.grammar.GrammarDetailScreen
 import com.kesry.snowenglish.ui.grammar.GrammarListScreen
 import com.kesry.snowenglish.ui.home.HomeScreen
+import com.kesry.snowenglish.ui.knowledge.KnowledgeDetailScreen
+import com.kesry.snowenglish.ui.knowledge.KnowledgeScreen
 import com.kesry.snowenglish.ui.login.LoginScreen
 import com.kesry.snowenglish.ui.packs.PacksScreen
 import com.kesry.snowenglish.ui.quiz.QuizScreen
@@ -62,6 +65,8 @@ private const val ROUTE_GRAMMAR = "grammar"
 private const val ROUTE_GRAMMAR_DETAIL = "grammar/{id}"
 private const val ROUTE_QUIZ = "quiz"
 private const val ROUTE_STUDY = "study/{mode}"
+private const val ROUTE_KNOWLEDGE = "knowledge"
+private const val ROUTE_KNOWLEDGE_DETAIL = "knowledge/{id}?title={title}"
 
 private data class TabItem(val route: String, val label: String, val icon: ImageVector)
 
@@ -148,7 +153,7 @@ private fun MainScaffold(
                     onOpenGrammar = { navController.navigate(ROUTE_GRAMMAR) },
                     onOpenWordbook = { navController.navigateTab(ROUTE_WORDBOOK) },
                     onOpenQuiz = { navController.navigate(ROUTE_QUIZ) },
-                    onOpenStats = { navController.navigateTab(ROUTE_STATS) },
+                    onOpenKnowledge = { navController.navigate(ROUTE_KNOWLEDGE) },
                 )
             }
             composable(ROUTE_PACKS) { PacksScreen() }
@@ -179,6 +184,35 @@ private fun MainScaffold(
             ) { entry ->
                 GrammarDetailScreen(
                     id = entry.arguments?.getLong("id") ?: 0L,
+                    onBack = { navController.popBackStack() },
+                )
+            }
+            composable(ROUTE_KNOWLEDGE) {
+                KnowledgeScreen(
+                    onOpenDetail = { id, title ->
+                        val path = if (title.isBlank()) {
+                            "knowledge/$id"
+                        } else {
+                            "knowledge/$id?title=${Uri.encode(title)}"
+                        }
+                        navController.navigate(path)
+                    },
+                    onBack = { navController.popBackStack() },
+                )
+            }
+            composable(
+                route = ROUTE_KNOWLEDGE_DETAIL,
+                arguments = listOf(
+                    navArgument("id") { type = NavType.LongType },
+                    navArgument("title") {
+                        type = NavType.StringType
+                        defaultValue = ""
+                    },
+                ),
+            ) { entry ->
+                KnowledgeDetailScreen(
+                    importId = entry.arguments?.getLong("id") ?: 0L,
+                    title = entry.arguments?.getString("title").orEmpty(),
                     onBack = { navController.popBackStack() },
                 )
             }

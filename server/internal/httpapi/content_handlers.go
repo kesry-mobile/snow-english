@@ -82,12 +82,18 @@ func (s *Server) handlePackWords(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	exists, err := s.store.PackExists(ctx, code)
+	pack, err := s.store.GetPack(ctx, code)
+	if errors.Is(err, store.ErrNotFound) {
+		writeError(w, http.StatusNotFound, codeNotFound, "词库包不存在")
+		return
+	}
 	if err != nil {
 		s.internalError(w, r, err)
 		return
 	}
-	if !exists {
+	// Hidden packs (draft knowledge imports) are not downloadable until they
+	// are published.
+	if !pack.Visible {
 		writeError(w, http.StatusNotFound, codeNotFound, "词库包不存在")
 		return
 	}
@@ -100,8 +106,10 @@ func (s *Server) handlePackWords(w http.ResponseWriter, r *http.Request) {
 	if hasMore && len(words) > 0 {
 		nextCursor = encodeIDCursor(words[len(words)-1].ID)
 	}
-	contentVersion, _ := s.contentVersions(ctx)
-	writeJSON(w, http.StatusOK, wordsResponse{Items: words, NextCursor: nextCursor, Version: contentVersion})
+	// Report the pack's own version so clients compare it against the version
+	// of the pack they downloaded (seed packs share the global content
+	// version; imported packs use their import timestamp).
+	writeJSON(w, http.StatusOK, wordsResponse{Items: words, NextCursor: nextCursor, Version: pack.Version})
 }
 
 func (s *Server) handleWord(w http.ResponseWriter, r *http.Request) {

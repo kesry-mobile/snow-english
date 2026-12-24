@@ -3,6 +3,24 @@
 All notable changes to the Snow English Android app are documented here.
 Format based on [Keep a Changelog](https://keepachangelog.com/); versioning follows [SemVer](https://semver.org/).
 
+## [0.9.0] - 2026-12-24
+
+### Added
+
+- 知识资料（v0.9.0，见 docs/design/knowledge-import.md 第 8 节）：首页快捷入口新增「资料」（替换快捷入口中的「统计」，底部统计 tab 保留），进入知识资料列表页。
+- `KnowledgeScreen`：在线加载已发布资料，卡片显示标题、级别/领域标签、说明、总句数（短/长/难分布）与词数，并根据本地词库包状态显示「未下载 / 已下载可离线学习 / 有新版本可更新」；「下载单词」复用 `ContentRepository.downloadPack(packCode)` 缓存到 Room（首次无当前学习包时自动设为当前包），「查看句子」进入详情；支持刷新与加载更多。
+- `KnowledgeDetailScreen`：全部 / 短句 / 长句 / 长难句 筛选，调用 `GET /knowledge/{id}/sentences` 分页加载（「加载更多」），每句显示英文、译文（如有）、分类与词数、语法标签（label + code）与内容词；含加载、空态与错误重试状态。
+- `ApiService` 新增 `GET knowledge?level=&limit=&cursor=` 与 `GET knowledge/{id}/sentences?kind=&limit=&cursor=`，新增 `KnowledgeImportDto`、`KnowledgeSentenceDto`、`KnowledgeListResponse`、`KnowledgeSentencesResponse`（语法复用 `ExampleGrammarDto`）。
+- `KnowledgeRepository`（在线接口，不落 Room）并挂到 `AppContainer`；`KnowledgeFormat` 纯逻辑（级别标签、句数统计、下载状态、空态文案）。
+- 级别标签 `levelLabel` 新增 `college` → 大学、`domain` → 专业领域（`primary`/`junior`/`senior`/`cet4` 保留）；逻辑移至 `KnowledgeFormat` 以便单测，`ui.components.levelLabel` 保持原签名。
+- 导航新增 `knowledge` 与 `knowledge/{id}?title=` 路由；`HomeScreen` 新增 `onOpenKnowledge` 回调（由 `AppNav` 传入）。
+- 单元测试 `KnowledgeFormatTest`（级别/领域、句数统计、下载状态、空态文案）与 `KnowledgeDtoTest`（列表/句子 JSON 示例解析与缺省字段容错）。
+
+### Changed
+
+- 知识资料列表与句子为在线接口（需网络）；已下载的单词通过既有词库、学习、复习与做题流程离线使用，不修改 Room schema。
+- 版本号提升到 0.9.0（versionCode 900）。
+
 ## [0.8.0] - 2026-12-23
 
 ### Added

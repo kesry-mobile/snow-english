@@ -71,6 +71,7 @@
           <button class="tab-btn" type="button" data-view="users">用户</button>
           <button class="tab-btn" type="button" data-view="submissions">提交内容</button>
           <button class="tab-btn" type="button" data-view="content">内容</button>
+          <button class="tab-btn" type="button" data-view="imports">知识导入</button>
           <button class="tab-btn" type="button" data-view="settings">设置</button>
         </nav>
       </header>
@@ -341,6 +342,233 @@
             <div id="grammar-empty" class="empty" hidden>暂无语法点</div>
             <div class="more-row">
               <button id="grammar-more-btn" class="btn" type="button" hidden>加载更多</button>
+            </div>
+          </div>
+        </section>
+
+        <section id="view-imports" class="view" data-view-panel="imports" hidden>
+          <div class="view-head">
+            <div>
+              <h2>知识导入</h2>
+              <p class="sub">上传 PDF / Word / 文本，自动拆分句子、统计词频并生成可下载词库包</p>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <h3>新建导入</h3>
+              <span class="toolbar-note">支持 .pdf / .docx / .txt / .md，文件 ≤ 10 MiB；或直接粘贴文本</span>
+            </div>
+            <form id="imports-form" class="form" novalidate>
+              <div class="form-grid">
+                <div class="field">
+                  <label for="imports-title">标题</label>
+                  <input
+                    id="imports-title"
+                    class="input"
+                    type="text"
+                    maxlength="200"
+                    placeholder="例如：科技英语精选"
+                    required
+                  />
+                </div>
+                <div class="field">
+                  <label for="imports-level">级别</label>
+                  <select id="imports-level" class="select">
+                    <option value="primary">小学</option>
+                    <option value="junior">初中</option>
+                    <option value="senior">高中</option>
+                    <option value="college">大学</option>
+                    <option value="cet4">CET-4</option>
+                    <option value="domain">专业领域</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label for="imports-domain">领域</label>
+                  <input
+                    id="imports-domain"
+                    class="input"
+                    type="text"
+                    maxlength="100"
+                    placeholder="例如：计算机、医学（级别为专业领域时必填）"
+                  />
+                </div>
+                <div class="field field-full">
+                  <label for="imports-description">说明</label>
+                  <textarea
+                    id="imports-description"
+                    class="textarea"
+                    rows="2"
+                    maxlength="1000"
+                    placeholder="资料简介（可选，≤1000 字）"
+                  ></textarea>
+                </div>
+                <div class="field">
+                  <label for="imports-file">上传文件</label>
+                  <input
+                    id="imports-file"
+                    class="input import-file"
+                    type="file"
+                    accept=".pdf,.docx,.txt,.md"
+                  />
+                  <p class="hint">
+                    文字型 PDF / Word（.docx）/ TXT / Markdown，≤ 10 MiB；扫描件 PDF 无法提取文字。
+                  </p>
+                </div>
+                <div class="field">
+                  <label for="imports-text">或粘贴文本</label>
+                  <textarea
+                    id="imports-text"
+                    class="textarea"
+                    rows="4"
+                    placeholder="直接粘贴英文资料，≤ 200,000 字符"
+                  ></textarea>
+                  <p class="hint">同时提供文件与文本时以文件为准。</p>
+                </div>
+              </div>
+              <p id="imports-message" class="form-error" role="alert" hidden></p>
+              <div class="form-actions">
+                <button id="imports-submit" class="btn btn-primary" type="submit">提交并分析</button>
+              </div>
+            </form>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <h3>导入列表</h3>
+              <span id="imports-count" class="toolbar-note"></span>
+            </div>
+            <div class="toolbar">
+              <select id="imports-status" class="select" aria-label="按状态筛选">
+                <option value="">全部状态</option>
+                <option value="draft">草稿</option>
+                <option value="published">已发布</option>
+              </select>
+              <select id="imports-level-filter" class="select" aria-label="按级别筛选">
+                <option value="">全部级别</option>
+                <option value="primary">小学</option>
+                <option value="junior">初中</option>
+                <option value="senior">高中</option>
+                <option value="college">大学</option>
+                <option value="cet4">CET-4</option>
+                <option value="domain">专业领域</option>
+              </select>
+              <button id="imports-refresh" class="btn" type="button">刷新</button>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>ID</th>
+                    <th>标题</th>
+                    <th>级别 / 领域</th>
+                    <th>状态</th>
+                    <th>短 / 长 / 难（句）</th>
+                    <th>单词数</th>
+                    <th>创建时间</th>
+                    <th>操作</th>
+                  </tr>
+                </thead>
+                <tbody id="imports-tbody"></tbody>
+              </table>
+            </div>
+            <div id="imports-empty" class="empty" hidden>暂无导入记录</div>
+            <div class="more-row">
+              <button id="imports-more-btn" class="btn" type="button" hidden>加载更多</button>
+            </div>
+          </div>
+
+          <div id="import-detail" class="card import-detail" hidden>
+            <div class="import-detail-head">
+              <div>
+                <h3 id="import-detail-title">导入详情</h3>
+                <p id="import-detail-sub" class="sub"></p>
+              </div>
+              <button id="import-detail-close" class="btn" type="button">关闭</button>
+            </div>
+            <div id="import-detail-summary" class="import-summary"></div>
+
+            <div class="import-subsection">
+              <div class="card-head">
+                <h3>句子</h3>
+                <span id="import-sentences-count" class="toolbar-note"></span>
+              </div>
+              <div class="toolbar">
+                <div
+                  id="import-sentences-filters"
+                  class="segmented"
+                  role="tablist"
+                  aria-label="句子类型筛选"
+                >
+                  <button
+                    class="seg-btn active"
+                    type="button"
+                    role="tab"
+                    aria-selected="true"
+                    data-kind=""
+                  >
+                    全部
+                  </button>
+                  <button
+                    class="seg-btn"
+                    type="button"
+                    role="tab"
+                    aria-selected="false"
+                    data-kind="short"
+                  >
+                    短句
+                  </button>
+                  <button
+                    class="seg-btn"
+                    type="button"
+                    role="tab"
+                    aria-selected="false"
+                    data-kind="long"
+                  >
+                    长句
+                  </button>
+                  <button
+                    class="seg-btn"
+                    type="button"
+                    role="tab"
+                    aria-selected="false"
+                    data-kind="hard"
+                  >
+                    长难句
+                  </button>
+                </div>
+              </div>
+              <div id="import-sentences-list" class="import-list"></div>
+              <div id="import-sentences-empty" class="empty" hidden>暂无句子</div>
+              <div class="more-row">
+                <button id="import-sentences-more-btn" class="btn" type="button" hidden>
+                  加载更多句子
+                </button>
+              </div>
+            </div>
+
+            <div class="import-subsection">
+              <div class="card-head">
+                <h3>单词</h3>
+                <span id="import-words-count" class="toolbar-note"></span>
+              </div>
+              <div class="toolbar">
+                <input
+                  id="import-words-q"
+                  class="input input-search"
+                  type="search"
+                  placeholder="搜索单词"
+                  aria-label="搜索导入单词"
+                />
+                <button id="import-words-search-btn" class="btn" type="button">查询</button>
+              </div>
+              <div id="import-words-list" class="import-list"></div>
+              <div id="import-words-empty" class="empty" hidden>暂无单词</div>
+              <div class="more-row">
+                <button id="import-words-more-btn" class="btn" type="button" hidden>
+                  加载更多单词
+                </button>
+              </div>
             </div>
           </div>
         </section>

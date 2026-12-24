@@ -661,10 +661,11 @@ func TestMigrationsAreIdempotent(t *testing.T) {
 	if err := second.DB().QueryRow(`SELECT COUNT(*) FROM schema_migrations`).Scan(&n); err != nil {
 		t.Fatalf("select schema_migrations: %v", err)
 	}
-	if n != 5 {
-		t.Fatalf("schema_migrations rows = %d, want 5", n)
+	if n != 6 {
+		t.Fatalf("schema_migrations rows = %d, want 6", n)
 	}
-	for _, table := range []string{"passages", "sentences", "sentence_words", "app_settings", "word_translations"} {
+	for _, table := range []string{"passages", "sentences", "sentence_words", "app_settings", "word_translations",
+		"knowledge_imports", "knowledge_sentences", "knowledge_words"} {
 		var name string
 		if err := second.DB().QueryRow(`SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?`, table).Scan(&name); err != nil {
 			t.Errorf("table %s missing after migration: %v", table, err)
@@ -678,6 +679,7 @@ func TestMigrationsAreIdempotent(t *testing.T) {
 		"sentences":      {"text_hash"},
 		"word_progress":  {"snoozed_until"},
 		"wordbook":       {"snoozed_until"},
+		"word_packs":     {"visible"},
 	}
 	for table, want := range columns {
 		rows, err := second.DB().Query(`PRAGMA table_info(` + table + `)`)

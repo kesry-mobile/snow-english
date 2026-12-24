@@ -155,6 +155,9 @@ type WordPack struct {
 	Version     string `json:"version"`
 	SortOrder   int    `json:"-"`
 	UpdatedAt   string `json:"updatedAt"`
+	// Visible is false for imported knowledge packs until they are
+	// published. It is an internal column and never serialized.
+	Visible bool `json:"-"`
 }
 
 // GrammarSection is a titled block of a grammar point.
@@ -485,6 +488,7 @@ type AdminPack struct {
 	WordCount   int    `json:"wordCount"`
 	Version     string `json:"version"`
 	UpdatedAt   string `json:"updatedAt"`
+	Visible     bool   `json:"-"`
 }
 
 // AdminWord is a word as seen by the admin API: the public fields plus the
@@ -566,4 +570,84 @@ type PrioritySentence struct {
 type PriorityResponse struct {
 	Words     []PriorityWord     `json:"words"`
 	Sentences []PrioritySentence `json:"sentences"`
+}
+
+// Knowledge import statuses.
+const (
+	KnowledgeDraft     = "draft"
+	KnowledgePublished = "published"
+)
+
+// Knowledge levels accepted by the import API.
+const (
+	KnowledgeLevelPrimary = "primary"
+	KnowledgeLevelJunior  = "junior"
+	KnowledgeLevelSenior  = "senior"
+	KnowledgeLevelCollege = "college"
+	KnowledgeLevelCET4    = "cet4"
+	KnowledgeLevelDomain  = "domain"
+)
+
+// ValidKnowledgeLevel reports whether s is a known knowledge level.
+func ValidKnowledgeLevel(s string) bool {
+	switch s {
+	case KnowledgeLevelPrimary, KnowledgeLevelJunior, KnowledgeLevelSenior,
+		KnowledgeLevelCollege, KnowledgeLevelCET4, KnowledgeLevelDomain:
+		return true
+	}
+	return false
+}
+
+// KnowledgeImport is an imported knowledge document (summary representation
+// used by both the admin and public APIs). RawText and CreatedBy are internal
+// columns and never serialized.
+type KnowledgeImport struct {
+	ID               int64  `json:"id"`
+	Title            string `json:"title"`
+	Level            string `json:"level"`
+	Domain           string `json:"domain"`
+	Description      string `json:"description"`
+	SourceType       string `json:"sourceType"`
+	SourceName       string `json:"sourceName"`
+	Status           string `json:"status"`
+	PackCode         string `json:"packCode"`
+	SentenceCount    int    `json:"sentenceCount"`
+	ShortCount       int    `json:"shortCount"`
+	LongCount        int    `json:"longCount"`
+	HardCount        int    `json:"hardCount"`
+	WordCount        int    `json:"wordCount"`
+	SkippedWordCount int    `json:"skippedWordCount"`
+	Version          string `json:"version"`
+	CreatedAt        string `json:"createdAt"`
+	UpdatedAt        string `json:"updatedAt"`
+	PublishedAt      string `json:"publishedAt"`
+	RawText          string `json:"-"`
+	CreatedBy        int64  `json:"-"`
+}
+
+// KnowledgeSentence is one classified sentence of an import.
+type KnowledgeSentence struct {
+	ID          int64        `json:"id"`
+	Position    int          `json:"position"`
+	Text        string       `json:"text"`
+	Translation string       `json:"translation"`
+	Kind        string       `json:"kind"`
+	WordCount   int          `json:"wordCount"`
+	Grammar     []GrammarHit `json:"grammar"`
+	Words       []string     `json:"words"`
+}
+
+// KnowledgeWord is one word of an import's word pack together with its
+// frequency and dictionary details. ID is the knowledge_words row id and is
+// only used for pagination cursors.
+type KnowledgeWord struct {
+	ID            int64        `json:"-"`
+	WordID        int64        `json:"wordId"`
+	Headword      string       `json:"headword"`
+	Frequency     int          `json:"frequency"`
+	FirstSentence string       `json:"firstSentence"`
+	PhoneticUk    string       `json:"phoneticUk"`
+	PhoneticUs    string       `json:"phoneticUs"`
+	PartOfSpeech  string       `json:"partOfSpeech"`
+	Definitions   []Definition `json:"definitions"`
 }

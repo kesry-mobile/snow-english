@@ -9,11 +9,12 @@ import (
 	"github.com/kesry-mobile/snow-english/server/internal/model"
 )
 
-// ListAdminPacks returns every pack with its sort order and the number of
-// visible (not soft-deleted) words.
+// ListAdminPacks returns every pack (including hidden imported knowledge
+// packs) with its sort order, visibility and the number of visible (not
+// soft-deleted) words.
 func (s *Store) ListAdminPacks(ctx context.Context) ([]model.AdminPack, error) {
 	rows, err := s.db.QueryContext(ctx,
-		`SELECT p.code, p.name, p.description, p.level, p.sort_order, p.version, p.updated_at,
+		`SELECT p.code, p.name, p.description, p.level, p.sort_order, p.version, p.updated_at, COALESCE(p.visible, 1),
 			(SELECT COUNT(*) FROM words w WHERE w.pack_code = p.code AND w.deleted = 0)
 		FROM word_packs p ORDER BY p.sort_order ASC, p.code ASC`)
 	if err != nil {
@@ -23,7 +24,7 @@ func (s *Store) ListAdminPacks(ctx context.Context) ([]model.AdminPack, error) {
 	items := []model.AdminPack{}
 	for rows.Next() {
 		var p model.AdminPack
-		if err := rows.Scan(&p.Code, &p.Name, &p.Description, &p.Level, &p.SortOrder, &p.Version, &p.UpdatedAt, &p.WordCount); err != nil {
+		if err := rows.Scan(&p.Code, &p.Name, &p.Description, &p.Level, &p.SortOrder, &p.Version, &p.UpdatedAt, &p.Visible, &p.WordCount); err != nil {
 			return nil, fmt.Errorf("scan admin pack: %w", err)
 		}
 		items = append(items, p)

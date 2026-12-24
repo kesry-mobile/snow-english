@@ -13,7 +13,7 @@ import (
 
 const wordColumns = `id, pack_code, headword, COALESCE(phonetic_uk, ''), COALESCE(phonetic_us, ''), COALESCE(part_of_speech, ''), definitions_json, phrases_json, tags_json, difficulty, COALESCE(audio_url, ''), version, updated_at, COALESCE(source, 'seed'), COALESCE(deleted, 0)`
 
-const packColumns = `code, name, description, level, version, sort_order, updated_at`
+const packColumns = `code, name, description, level, version, sort_order, updated_at, COALESCE(visible, 1)`
 
 func encodeJSON(v any) string {
 	b, err := json.Marshal(v)
@@ -60,12 +60,14 @@ func scanWord(sc interface{ Scan(...any) error }) (model.Word, error) {
 	return w, nil
 }
 
-// ListPacks returns all word packs ordered by sort_order with their word counts.
+// ListPacks returns the publicly visible word packs (visible = 1) ordered by
+// sort_order with their word counts. Imported knowledge packs stay hidden until
+// they are published.
 func (s *Store) ListPacks(ctx context.Context) ([]model.WordPack, error) {
 	rows, err := s.db.QueryContext(ctx,
-		`SELECT p.code, p.name, p.description, p.level, p.version, p.sort_order, p.updated_at,
+		`SELECT p.code, p.name, p.description, p.level, p.version, p.sort_order, p.updated_at, COALESCE(p.visible, 1),
 			(SELECT COUNT(*) FROM words w WHERE w.pack_code = p.code AND w.deleted = 0)
-		FROM word_packs p ORDER BY p.sort_order ASC, p.code ASC`)
+		FROM word_packs p WHERE COALESCE(p.visible, 1) = 1 ORDER BY p.sort_order ASC, p.code ASC`)
 	if err != nil {
 		return nil, fmt.Errorf("list packs: %w", err)
 	}
@@ -73,7 +75,7 @@ func (s *Store) ListPacks(ctx context.Context) ([]model.WordPack, error) {
 	packs := []model.WordPack{}
 	for rows.Next() {
 		var p model.WordPack
-		if err := rows.Scan(&p.Code, &p.Name, &p.Description, &p.Level, &p.Version, &p.SortOrder, &p.UpdatedAt, &p.WordCount); err != nil {
+		if err := rows.Scan(&p.Code, &p.Name, &p.Description, &p.Level, &p.Version, &p.SortOrder, &p.UpdatedAt, &p.Visible, &p.WordCount); err != nil {
 			return nil, fmt.Errorf("scan pack: %w", err)
 		}
 		packs = append(packs, p)
@@ -84,12 +86,13 @@ func (s *Store) ListPacks(ctx context.Context) ([]model.WordPack, error) {
 	return packs, nil
 }
 
-// GetPack returns a single pack.
+// GetPack returns a single pack, including hidden (visible = 0) packs. Callers
+// exposing packs publicly must check Visible.
 func (s *Store) GetPack(ctx context.Context, code string) (model.WordPack, error) {
 	var p model.WordPack
 	err := s.db.QueryRowContext(ctx,
-		`SELECT code, name, description, level, version, sort_order, updated_at FROM word_packs WHERE code = ?`, code).
-		Scan(&p.Code, &p.Name, &p.Description, &p.Level, &p.Version, &p.SortOrder, &p.UpdatedAt)
+		`SELECT `+packColumns+` FROM word_packs WHERE code = ?`, code).
+		Scan(&p.Code, &p.Name, &p.Description, &p.Level, &p.Version, &p.SortOrder, &p.UpdatedAt, &p.Visible)
 	if errors.Is(err, sql.ErrNoRows) {
 		return model.WordPack{}, ErrNotFound
 	}
@@ -112,17 +115,20 @@ func (s *Store) PackExists(ctx context.Context, code string) (bool, error) {
 	return true, nil
 }
 
-// UpsertPack inserts or updates a pack. Used by the seed importer.
+// UpsertPack inserts or updates a seed pack. Seed packs are always visible
+// (visible = 1); an existing hidden pack with the same code is made visible
+// again. Used by the seed importer.
 func (s *Store) UpsertPack(ctx context.Context, p model.WordPack) error {
 	_, err := s.db.ExecContext(ctx,
-		`INSERT INTO word_packs(code, name, description, level, version, sort_order, updated_at)
-		VALUES(?, ?, ?, ?, ?, ?, ?)
+		`INSERT INTO word_packs(code, name, description, level, version, sort_order, visible, updated_at)
+		VALUES(?, ?, ?, ?, ?, ?, 1, ?)
 		ON CONFLICT(code) DO UPDATE SET
 			name = excluded.name,
 			description = excluded.description,
 			level = excluded.level,
 			version = excluded.version,
 			sort_order = excluded.sort_order,
+			visible = 1,
 			updated_at = excluded.updated_at`,
 		p.Code, p.Name, p.Description, p.Level, p.Version, p.SortOrder, p.UpdatedAt)
 	if err != nil {

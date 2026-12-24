@@ -16,8 +16,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material.icons.filled.Bookmarks
+import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.LocalFireDepartment
 import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.PlayArrow
@@ -72,7 +72,7 @@ fun HomeScreen(
     onOpenGrammar: () -> Unit,
     onOpenWordbook: () -> Unit,
     onOpenQuiz: () -> Unit,
-    onOpenStats: () -> Unit,
+    onOpenKnowledge: () -> Unit,
 ) {
     val viewModel: HomeViewModel = containerViewModel { HomeViewModel(it) }
     val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -235,7 +235,8 @@ fun HomeScreen(
                 QuickEntry("语法", Icons.Default.MenuBook, onOpenGrammar),
                 QuickEntry("单词本", Icons.Default.Bookmarks, onOpenWordbook),
                 QuickEntry("做题", Icons.Default.Quiz, onOpenQuiz),
-                QuickEntry("统计", Icons.Default.BarChart, onOpenStats),
+                // 底部已有「统计」tab，快捷入口改为「资料」（知识资料列表）
+                QuickEntry("资料", Icons.Default.Description, onOpenKnowledge),
             )
             entries.chunked(3).forEach { rowEntries ->
                 Row(

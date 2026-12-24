@@ -164,6 +164,18 @@ ALTER TABLE users ADD COLUMN status TEXT NOT NULL DEFAULT 'active';
 
 校验：`headword`/`title` 非空；`packCode` 存在；`level` 合法；`definitions`/`sections` 等数组格式正确；`difficulty` 1–5。非法返回 400 `BAD_REQUEST`。
 
+### 知识导入（v0.5.0）
+
+- `POST /imports`：`multipart/form-data`，字段 `title`（必填）、`level`（必填：`primary`/`junior`/`senior`/`college`/`cet4`/`domain`）、`domain`（`level=domain` 时必填）、`description`、`file`（.pdf/.docx/.txt/.md，≤10 MiB）或 `text`（≤200,000 字符）、`sourceName`。返回 201 导入摘要；解析/分析失败返回 400 与可读原因（如扫描件 PDF、未提取到可用单词）。
+- `GET /imports?status=&level=&limit=&cursor=`：按 `id` 倒序，返回导入摘要列表与 `nextCursor`。
+- `GET /imports/{id}`：单个导入摘要。
+- `GET /imports/{id}/sentences?kind=&limit=&cursor=`：按 `position` 升序返回句子（`kind` 可选 `short`/`long`/`hard`）。
+- `GET /imports/{id}/words?q=&limit=&cursor=`：按 `frequency` 倒序返回单词（含释义/音标/词性/首次出现句子）。
+- `POST /imports/{id}/publish`、`POST /imports/{id}/unpublish`：发布/下线；切换 `word_packs.visible` 并设置/清空 `publishedAt`，幂等。
+- `DELETE /imports/{id}`：删除导入、句子、单词关联、导入词库包与对应 `word_progress`；204。
+- 导入创建时即生成隐藏词库包 `knowledge-<id>`（`visible=0`）；草稿对普通用户的 `/knowledge` 与 `/content/manifest` 不可见。
+- 校验与字段详见 [knowledge-import.md](knowledge-import.md)。
+
 ### 设置
 
 - `GET /settings` → `{ "registrationMode": "open|approval|closed" }`
@@ -182,7 +194,8 @@ ALTER TABLE users ADD COLUMN status TEXT NOT NULL DEFAULT 'active';
   3. **用户**：列表（状态筛选、搜索）、创建用户、批准（pending → active）、禁用/启用、设为管理员/普通用户、重置密码、删除。操作前确认，成功后刷新列表。
   4. **提交内容**：句子/文章列表（可按用户/类型筛选、删除、查看预览）与单词本列表（删除）。
   5. **内容**：单词列表（按词库/搜索）、新增/编辑/删除（表单：词库、单词、音标、词性、释义 JSON、短语 JSON、标签、难度）；语法点列表、新增/编辑/删除（表单：等级、标题、摘要、段落 JSON、例句 JSON、提示 JSON）。JSON 字段给出示例占位符并在前端校验。
-  6. **设置**：注册模式三选一（open/approval/closed）并保存，说明各模式含义。
+  6. **知识导入**：上传/粘贴资料（标题、级别、领域、说明、文件或文本），查看导入列表与句子/单词分析结果，发布/下线/删除。
+  7. **设置**：注册模式三选一（open/approval/closed）并保存，说明各模式含义。
 - 安全：使用 `textContent` 渲染用户输入（防 XSS）；不把 token 写入 HTML；操作后提示成功/失败。
 - 响应式：桌面与手机均可操作；深色/浅色使用系统偏好即可。
 

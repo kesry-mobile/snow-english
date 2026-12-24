@@ -522,6 +522,62 @@
 - `GET /examples` 每项增加 `occurrences`（该句重复次数）。
 - `POST /progress/sync`、`GET /progress` 增加 `snoozedUntil`。
 
+## 7.5 知识资料（v0.5.0）
+
+管理员在后台导入资料并发布后，普通用户可读取已发布的资料与分类句子；单词通过对应词库包下载。字段与行为详见 [design/knowledge-import.md](design/knowledge-import.md)。
+
+### GET `/knowledge?level=&limit=&cursor=`
+
+只返回 `status=published` 的导入，按 `publishedAt` 倒序、`id` 倒序。`level` 可选（`primary`/`junior`/`senior`/`college`/`cet4`/`domain`）。
+
+```json
+{
+  "items": [
+    {
+      "id": 1,
+      "title": "科技英语精选",
+      "level": "senior",
+      "domain": "科技",
+      "description": "…",
+      "packCode": "knowledge-1",
+      "sentenceCount": 30,
+      "shortCount": 10,
+      "longCount": 12,
+      "hardCount": 8,
+      "wordCount": 120,
+      "version": "2026-12-24T10:00:00Z",
+      "updatedAt": "2026-12-24T10:00:00Z",
+      "publishedAt": "2026-12-24T10:05:00Z"
+    }
+  ],
+  "nextCursor": ""
+}
+```
+
+### GET `/knowledge/{id}/sentences?kind=&limit=&cursor=`
+
+只允许已发布导入；`kind` 可选 `short`/`long`/`hard`；按 `position` 升序分页。
+
+```json
+{
+  "items": [
+    {
+      "id": 11,
+      "position": 0,
+      "text": "They abandoned the plan yesterday.",
+      "translation": "",
+      "kind": "short",
+      "wordCount": 5,
+      "grammar": [ { "code": "past_simple", "label": "一般过去时", "explanation": "…", "evidence": "abandoned" } ],
+      "words": ["abandon", "plan", "yesterday"]
+    }
+  ],
+  "nextCursor": ""
+}
+```
+
+单词下载沿用 `GET /packs/{code}/words`（`packCode = knowledge-<id>`）；草稿导入对应的词库包不可见。
+
 ## 8. 管理后台 API（v0.3.0）
 
 所有 `/api/v1/admin/*` 接口都需要 **admin 角色**的 `Authorization: Bearer <JWT>`，普通用户访问返回 `403 FORBIDDEN`。详细字段与行为见 [design/admin-ui.md](design/admin-ui.md)。
@@ -543,6 +599,13 @@
 | GET | `/admin/grammar?level=&q=&limit=&cursor=` | 语法点列表 |
 | POST / PUT / DELETE | `/admin/grammar`、`/admin/grammar/{id}` | 新增/编辑/软删除语法点 |
 | GET / PATCH | `/admin/settings` | 读取/修改 `registrationMode`（`open`/`approval`/`closed`） |
+| POST | `/admin/imports` | 上传文件或粘贴文本创建知识导入（multipart；字段见 design/knowledge-import.md） |
+| GET | `/admin/imports?status=&level=&limit=&cursor=` | 知识导入列表（按 id 倒序） |
+| GET | `/admin/imports/{id}` | 单个导入摘要 |
+| GET | `/admin/imports/{id}/sentences?kind=&limit=&cursor=` | 导入句子列表（短/长/难筛选） |
+| GET | `/admin/imports/{id}/words?q=&limit=&cursor=` | 导入单词列表（词频、释义） |
+| POST | `/admin/imports/{id}/publish`、`/unpublish` | 发布/下线导入（切换词库包可见性） |
+| DELETE | `/admin/imports/{id}` | 删除导入及其词库包/句子/单词关联 |
 
 ### 静态后台入口
 
