@@ -1,5 +1,6 @@
 package com.kesry.snowenglish.sync
 
+import com.kesry.snowenglish.util.AppResult
 import com.kesry.snowenglish.util.AppJson
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.decodeFromString
@@ -24,6 +25,8 @@ data class WordbookPendingPayload(
     val status: String,
     /** v0.3.0：“已记住”静默截止时间（RFC3339）；普通状态变更时为 null（旧队列项解码同样为 null）。 */
     val snoozedUntil: String? = null,
+    /** v0.9.1：true 表示清除“已记住”的静默（PATCH 显式发送 "snoozedUntil": null）。 */
+    val clearSnooze: Boolean = false,
 )
 
 /**
@@ -51,11 +54,25 @@ object SyncPlanner {
     fun parseCheckinDate(payloadJson: String): String? =
         runCatching { AppJson.instance.decodeFromString<CheckinPendingPayload>(payloadJson).date }.getOrNull()
 
-    fun wordbookPayload(id: Long, status: String, snoozedUntil: String? = null): String =
-        AppJson.instance.encodeToString(WordbookPendingPayload(id, status, snoozedUntil))
+    fun wordbookPayload(
+        id: Long,
+        status: String,
+        snoozedUntil: String? = null,
+        clearSnooze: Boolean = false,
+    ): String = AppJson.instance.encodeToString(WordbookPendingPayload(id, status, snoozedUntil, clearSnooze))
 
     fun parseWordbookPayload(payloadJson: String): WordbookPendingPayload? =
         runCatching { AppJson.instance.decodeFromString<WordbookPendingPayload>(payloadJson) }.getOrNull()
+
+    /**
+     * 待同步项收到不可重试的 4xx（非 401 / 403 / 429）时，这条记录永远不会被服务端接受
+     * （例如单词本条目已被删除 → 404、打卡数据超出范围 → 400）。应丢弃该条，
+     * 而不是让它在每次同步时都中断整个同步流程。
+     */
+    fun isPoisonPendingItem(result: AppResult.Failure): Boolean {
+        val status = result.httpStatus ?: return false
+        return status in 400..499 && status != 401 && status != 403 && status != 429
+    }
 
     /** 打卡待同步项按日期去重并保持首次出现顺序。 */
     fun distinctCheckinDates(payloads: List<String>): List<String> =

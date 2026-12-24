@@ -15,6 +15,8 @@ import com.kesry.snowenglish.util.AppResult
 import com.kesry.snowenglish.util.DateUtils
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonPrimitive
 
 /** 单词本仓库：拉取扩展采集的单词，修改状态（new/learning/mastered）。 */
 class WordbookRepository(
@@ -48,21 +50,35 @@ class WordbookRepository(
      * 修改单词本状态：先更新本地（乐观），再 PATCH 服务端。
      * 网络错误/5xx 时写入待同步队列并返回成功（联网后由 SyncWorker 补传）；4xx 返回失败。
      * v0.3.0：传入 snoozedUntil（“已记住”30 天静默）时一并写入本地与 PATCH 请求。
+     * v0.9.1：clearSnooze=true 时清除“已记住”的静默（PATCH 显式发送 "snoozedUntil": null）。
      */
     suspend fun setStatus(
         id: Long,
         status: String,
         snoozedUntil: Long? = null,
         now: Long = System.currentTimeMillis(),
+        clearSnooze: Boolean = false,
     ): AppResult<Unit> {
         if (snoozedUntil != null) {
             db.wordbookDao().updateStatusAndSnooze(id, status, snoozedUntil, now)
+        } else if (clearSnooze) {
+            db.wordbookDao().updateStatusAndSnooze(id, status, 0L, now)
         } else {
             db.wordbookDao().updateStatus(id, status, now)
         }
         val snoozeRfc = snoozedUntil?.let { DateUtils.formatRfc3339(it) }
         val result = apiCall {
-            api.updateWordbook(id, UpdateWordbookRequest(status = status, snoozedUntil = snoozeRfc))
+            api.updateWordbook(
+                id,
+                UpdateWordbookRequest(
+                    status = status,
+                    snoozedUntil = when {
+                        clearSnooze -> JsonNull
+                        snoozeRfc != null -> JsonPrimitive(snoozeRfc)
+                        else -> null
+                    },
+                ),
+            )
         }
         return when (result) {
             is AppResult.Success -> {
@@ -71,6 +87,8 @@ class WordbookRepository(
                 if (snoozedUntil != null) {
                     val remoteSnooze = DateUtils.parseRfc3339(remote.snoozedUntil).takeIf { it > 0 } ?: snoozedUntil
                     db.wordbookDao().updateStatusAndSnooze(id, remote.status.ifBlank { status }, remoteSnooze, updatedAt)
+                } else if (clearSnooze) {
+                    db.wordbookDao().updateStatusAndSnooze(id, remote.status.ifBlank { status }, 0L, updatedAt)
                 } else {
                     db.wordbookDao().updateStatus(id, remote.status.ifBlank { status }, updatedAt)
                 }
@@ -83,7 +101,7 @@ class WordbookRepository(
                     db.pendingDao().insert(
                         PendingEntity(
                             type = PendingType.WORDBOOK,
-                            payloadJson = SyncPlanner.wordbookPayload(id, status, snoozeRfc),
+                            payloadJson = SyncPlanner.wordbookPayload(id, status, snoozeRfc, clearSnooze),
                             createdAt = now,
                         ),
                     )

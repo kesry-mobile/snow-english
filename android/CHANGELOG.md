@@ -3,6 +3,21 @@
 All notable changes to the Snow English Android app are documented here.
 Format based on [Keep a Changelog](https://keepachangelog.com/); versioning follows [SemVer](https://semver.org/).
 
+## [0.9.1] - 2026-12-24
+
+### Fixed
+
+- One stale queued item no longer stops every sync. When an upload is rejected with a client error that will never succeed on retry (HTTP 400 / 404 etc., but not 401 / 403 / 429) — for example a wordbook entry the admin deleted on the server, or check-in data the server refuses — that item is now dropped and the sync continues with the remaining items. Before, the same item failed on every sync, so the manifest, pack updates, wordbook refresh and statistics were never reached again and Home kept showing "有 N 项学习记录待同步".
+- A word pack that can no longer be downloaded (for example an unpublished knowledge pack, HTTP 404) is skipped instead of aborting the rest of the sync.
+- "已记住" can be undone. "加入学习" on a remembered word now clears the 30-day snooze both locally (wordbook entry and learning progress; the word is due again immediately) and on the server (the PATCH request sends `"snoozedUntil": null` explicitly). Before, the word stayed hidden from the study queue and the priority feed for up to 30 days.
+- Registering on a server whose registration mode is `approval` now says "注册成功，请等待管理员审核后再登录" instead of "服务器返回的登录凭证为空".
+- Word packs and grammar edited in the admin backend are now downloaded: the server (0.5.1) advances the pack version and `grammarVersion` on such edits, which is what this app compares against.
+- Unit tests for the poison-item rule, the `clearSnooze` queue payload and the explicit-null request body (`SyncPlannerTest`).
+
+### Changed
+
+- Version bumped to 0.9.1 (versionCode 901).
+
 ## [0.9.0] - 2026-12-24
 
 ### Added

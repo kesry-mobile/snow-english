@@ -258,7 +258,7 @@ class StudyRepository(
     /**
      * 单词本条目加入学习：若词库中已有同名单词，复用其进度；
      * 否则生成本地学习词（负 id、packCode=wordbook，仅本地学习，不参与进度上传）。
-     * 已有进度不会被重置。
+     * 已有进度不会被重置；但之前“已记住”（静默中）的词会取消静默并立即到期（v0.9.1）。
      */
     suspend fun addWordbookItemToLearning(item: WordbookItem, now: Long = System.currentTimeMillis()) {
         val existingWord = db.wordDao().findByHeadword(item.word)
@@ -286,8 +286,20 @@ class StudyRepository(
             db.wordDao().insert(synthetic)
             syntheticId
         }
-        if (db.progressDao().get(wordId) == null) {
+        val existingProgress = db.progressDao().get(wordId)
+        if (existingProgress == null) {
             db.progressDao().upsert(SrsState(state = CardState.NEW).toEntity(wordId = wordId, now = now, dirty = wordId > 0))
+        } else if (existingProgress.snoozedUntil > now) {
+            // “已记住”的词重新加入学习：取消静默，立即进入到期队列。
+            db.progressDao().upsert(
+                existingProgress.copy(
+                    snoozedUntil = 0L,
+                    dueAt = now,
+                    updatedAt = now,
+                    dirty = existingProgress.dirty || wordId > 0,
+                ),
+            )
+            if (wordId > 0) enqueueProgress(wordId, now)
         }
     }
 

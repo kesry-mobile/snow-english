@@ -1,5 +1,6 @@
 package com.kesry.snowenglish.data.remote
 
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.Serializable
 
 // 说明：字段名与 docs/api.md 严格一致；全部带默认值以兼容服务端新增字段（Json ignoreUnknownKeys）。
@@ -46,6 +47,8 @@ data class UserDto(
 data class AuthResponse(
     val token: String = "",
     val user: UserDto = UserDto(),
+    /** 服务端注册模式为 approval 时为 true：账号已创建、等待管理员审核，此时没有 token。 */
+    val pending: Boolean = false,
 )
 
 @Serializable
@@ -184,8 +187,11 @@ data class WordbookListResponse(
 @Serializable
 data class UpdateWordbookRequest(
     val status: String,
-    /** v0.3.0：RFC3339；为 null 时不发送该字段（Json explicitNulls=false）。 */
-    val snoozedUntil: String? = null,
+    /**
+     * v0.3.0：RFC3339；为 null 时不发送该字段（Json explicitNulls=false）。
+     * v0.9.1：传 JsonNull 时显式发送 "snoozedUntil": null，用于清除“已记住”的静默。
+     */
+    val snoozedUntil: JsonElement? = null,
 )
 
 // ── 学习进度 ────────────────────────────────────────────────────────────

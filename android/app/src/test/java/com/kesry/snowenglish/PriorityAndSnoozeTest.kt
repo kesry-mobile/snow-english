@@ -28,6 +28,7 @@ import com.kesry.snowenglish.util.DateUtils
 import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -469,7 +470,11 @@ class PriorityAndSnoozeTest {
     @Test
     fun updateWordbookRequest_encodesSnoozedUntilOnlyWhenPresent() {
         val withSnooze: JsonObject = AppJson.instance
-            .parseToJsonElement(AppJson.instance.encodeToString(UpdateWordbookRequest("learning", "2027-01-21T08:00:00Z")))
+            .parseToJsonElement(
+                AppJson.instance.encodeToString(
+                    UpdateWordbookRequest("learning", JsonPrimitive("2027-01-21T08:00:00Z")),
+                ),
+            )
             .jsonObject
         assertEquals("learning", withSnooze["status"]!!.jsonPrimitive.content)
         assertEquals("2027-01-21T08:00:00Z", withSnooze["snoozedUntil"]!!.jsonPrimitive.content)

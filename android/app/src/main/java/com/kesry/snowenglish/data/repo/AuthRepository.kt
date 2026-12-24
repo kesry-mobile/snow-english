@@ -23,7 +23,12 @@ class AuthRepository(
             is AppResult.Success -> {
                 val body = result.data
                 if (body.token.isBlank()) {
-                    AppResult.Failure("服务器返回的登录凭证为空")
+                    if (body.pending) {
+                        // 服务端注册模式为 approval：账号已创建，等待管理员审核。
+                        AppResult.Failure("注册成功，请等待管理员审核后再登录")
+                    } else {
+                        AppResult.Failure("服务器返回的登录凭证为空")
+                    }
                 } else {
                     prefs.setAuth(body.token, body.user)
                     AppResult.Success(body.user)

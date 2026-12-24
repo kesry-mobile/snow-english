@@ -96,7 +96,9 @@ class WordbookViewModel(private val container: AppContainer) : ViewModel() {
                 _uiState.update { it.copy(busyId = null, error = "加入学习失败，请重试") }
                 return@launch
             }
-            when (val result = container.wordbookRepository.setStatus(item.id, STATUS_LEARNING)) {
+            // 之前“已记住”的词重新加入学习时，同时清除本地与服务端的 30 天静默。
+            val clearSnooze = item.snoozedUntil > System.currentTimeMillis()
+            when (val result = container.wordbookRepository.setStatus(item.id, STATUS_LEARNING, clearSnooze = clearSnooze)) {
                 is AppResult.Success -> _uiState.update {
                     it.copy(busyId = null, message = "已加入学习队列：${item.word}")
                 }

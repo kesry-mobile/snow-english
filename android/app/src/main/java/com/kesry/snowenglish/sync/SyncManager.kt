@@ -16,6 +16,8 @@ import com.kesry.snowenglish.data.repo.StatsRepository
 import com.kesry.snowenglish.data.repo.WordbookRepository
 import com.kesry.snowenglish.util.AppResult
 import com.kesry.snowenglish.util.DateUtils
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
@@ -130,7 +132,14 @@ class SyncManager(
                     ),
                 )
             }
-            if (result is AppResult.Failure) return result
+            if (result is AppResult.Failure) {
+                // 这条打卡服务端永远不会接受（例如数据超出范围）：丢弃，避免每次同步都卡在这里。
+                if (SyncPlanner.isPoisonPendingItem(result)) {
+                    deletePendingCheckin(date)
+                    continue
+                }
+                return result
+            }
             stats.saveStreak((result as AppResult.Success).data.streak)
             deletePendingCheckin(date)
             report = report.copy(uploadedCheckins = report.uploadedCheckins + 1)
@@ -146,10 +155,25 @@ class SyncManager(
             val result = apiCall {
                 api.updateWordbook(
                     payload.id,
-                    UpdateWordbookRequest(status = payload.status, snoozedUntil = payload.snoozedUntil),
+                    UpdateWordbookRequest(
+                        status = payload.status,
+                        snoozedUntil = when {
+                            // 重新加入学习：显式发送 null 清除服务端的“已记住”静默。
+                            payload.clearSnooze -> JsonNull
+                            payload.snoozedUntil != null -> JsonPrimitive(payload.snoozedUntil)
+                            else -> null
+                        },
+                    ),
                 )
             }
-            if (result is AppResult.Failure) return result
+            if (result is AppResult.Failure) {
+                // 单词本条目已在服务端不存在（404）等：丢弃这条变更，避免堵住后面的同步步骤。
+                if (SyncPlanner.isPoisonPendingItem(result)) {
+                    db.pendingDao().deleteByIds(listOf(row.id))
+                    continue
+                }
+                return result
+            }
             val updatedBook = (result as AppResult.Success).data
             val updatedAt = DateUtils.parseRfc3339(updatedBook.updatedAt).takeIf { it > 0 } ?: System.currentTimeMillis()
             if (payload.snoozedUntil != null) {
@@ -162,6 +186,8 @@ class SyncManager(
                     remoteSnooze,
                     updatedAt,
                 )
+            } else if (payload.clearSnooze) {
+                db.wordbookDao().updateStatusAndSnooze(payload.id, updatedBook.status.ifBlank { payload.status }, 0L, updatedAt)
             } else {
                 db.wordbookDao().updateStatus(payload.id, updatedBook.status.ifBlank { payload.status }, updatedAt)
             }
@@ -195,7 +221,11 @@ class SyncManager(
                 (pack.downloadedVersion.isNotBlank() && pack.downloadedVersion != pack.version)
             if (!needsDownload) continue
             val result = content.downloadPack(pack.code)
-            if (result is AppResult.Failure) return result
+            if (result is AppResult.Failure) {
+                // 某个词库包已下线（404）等不可重试的错误不应中断后面的单词本刷新与统计同步。
+                if (SyncPlanner.isPoisonPendingItem(result)) continue
+                return result
+            }
             report = report.copy(downloadedPacks = report.downloadedPacks + 1)
         }
 
