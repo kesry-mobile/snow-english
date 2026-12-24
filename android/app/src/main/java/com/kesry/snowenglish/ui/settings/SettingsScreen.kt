@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -45,6 +46,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -67,7 +70,7 @@ private fun formatLastSync(epochMs: Long): String {
     return Instant.ofEpochMilli(epochMs).atZone(ZoneId.systemDefault()).format(formatter)
 }
 
-/** 设置页（v0.7.0）：服务器地址、每日目标、TTS 发声方式/在线音色/系统音色/语速/音调、立即同步、退出登录、关于。 */
+/** 设置页（v0.7.0）：服务器地址、修改密码（v0.9.1）、每日目标、TTS 发声方式/在线音色/系统音色/语速/音调、立即同步、退出登录、关于。 */
 @Composable
 fun SettingsScreen() {
     val viewModel: SettingsViewModel = containerViewModel { SettingsViewModel(it) }
@@ -119,6 +122,9 @@ fun SettingsScreen() {
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+                Spacer(Modifier.height(12.dp))
+                // v0.9.1：修改密码（当前密码 + 新密码 + 确认新密码）
+                OutlinedButton(onClick = viewModel::requestChangePassword) { Text("修改密码") }
                 Spacer(Modifier.height(12.dp))
                 Text("服务器地址", style = MaterialTheme.typography.titleSmall)
                 Spacer(Modifier.height(2.dp))
@@ -434,6 +440,86 @@ fun SettingsScreen() {
             },
             dismissButton = {
                 TextButton(onClick = viewModel::dismissLogout) { Text("取消") }
+            },
+        )
+    }
+
+    // v0.9.1：修改密码弹窗（当前密码 / 新密码 / 确认新密码），校验与服务端错误都显示在弹窗内
+    if (state.changePasswordDialog) {
+        AlertDialog(
+            onDismissRequest = viewModel::dismissChangePassword,
+            title = { Text("修改密码") },
+            text = {
+                Column {
+                    OutlinedTextField(
+                        value = state.currentPassword,
+                        onValueChange = viewModel::onCurrentPasswordChange,
+                        label = { Text("当前密码") },
+                        singleLine = true,
+                        enabled = !state.changingPassword,
+                        visualTransformation = PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedTextField(
+                        value = state.newPassword,
+                        onValueChange = viewModel::onNewPasswordChange,
+                        label = { Text("新密码") },
+                        supportingText = { Text("8–128 位") },
+                        singleLine = true,
+                        enabled = !state.changingPassword,
+                        visualTransformation = PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedTextField(
+                        value = state.confirmPassword,
+                        onValueChange = viewModel::onConfirmPasswordChange,
+                        label = { Text("确认新密码") },
+                        singleLine = true,
+                        enabled = !state.changingPassword,
+                        visualTransformation = PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    val error = state.passwordError
+                    if (error != null) {
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            text = error,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    }
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = "修改成功后需要使用新密码登录，本机会保持登录状态。",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = viewModel::submitChangePassword,
+                    enabled = !state.changingPassword,
+                ) {
+                    if (state.changingPassword) {
+                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                        Spacer(Modifier.width(8.dp))
+                        Text("提交中…")
+                    } else {
+                        Text("确认修改")
+                    }
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = viewModel::dismissChangePassword,
+                    enabled = !state.changingPassword,
+                ) { Text("取消") }
             },
         )
     }

@@ -5,6 +5,7 @@ import androidx.lifecycle.viewModelScope
 import com.kesry.snowenglish.data.repo.MetaKeys
 import com.kesry.snowenglish.data.update.UpdateCheckResult
 import com.kesry.snowenglish.di.AppContainer
+import com.kesry.snowenglish.domain.account.PasswordPolicy
 import com.kesry.snowenglish.util.AppResult
 import com.kesry.snowenglish.util.OnlineVoice
 import com.kesry.snowenglish.util.ServerUrl
@@ -38,7 +39,7 @@ sealed interface UpdateUiState {
     data class Failed(val message: String) : UpdateUiState
 }
 
-/** 设置页（A-11，v0.7.0）：服务器地址、每日目标、TTS 发声方式/在线音色/系统音色/语速/音调、立即同步、退出登录、关于。 */
+/** 设置页（A-11，v0.7.0）：服务器地址、修改密码（v0.9.1）、每日目标、TTS 发声方式/在线音色/系统音色/语速/音调、立即同步、退出登录、关于。 */
 class SettingsViewModel(private val container: AppContainer) : ViewModel() {
     data class UiState(
         val serverUrl: String = "",
@@ -59,6 +60,13 @@ class SettingsViewModel(private val container: AppContainer) : ViewModel() {
         val message: String? = null,
         val logoutDialog: Boolean = false,
         val updateState: UpdateUiState = UpdateUiState.Idle,
+        /** v0.9.1：修改密码弹窗。输入框内容只在弹窗打开期间保留，关闭或成功后清空。 */
+        val changePasswordDialog: Boolean = false,
+        val currentPassword: String = "",
+        val newPassword: String = "",
+        val confirmPassword: String = "",
+        val changingPassword: Boolean = false,
+        val passwordError: String? = null,
     )
 
     private data class Snapshot(
@@ -227,6 +235,8 @@ class SettingsViewModel(private val container: AppContainer) : ViewModel() {
                             append("同步完成：上传 ${report.uploadedTotal} 项")
                             if (report.downloadedPacks > 0) append("，更新 ${report.downloadedPacks} 个词库包")
                             if (report.wordbookCount > 0) append("，单词本 ${report.wordbookCount} 条")
+                            // v0.9.1：换机 / 重新登录后从服务端恢复了此前本地没有的学习进度
+                            if (report.pulledProgress > 0) append("，已从服务器恢复 ${report.pulledProgress} 条学习进度")
                         }
                     }
                     _uiState.update { it.copy(syncing = false, message = text) }
@@ -264,6 +274,67 @@ class SettingsViewModel(private val container: AppContainer) : ViewModel() {
     fun confirmLogout() {
         _uiState.update { it.copy(logoutDialog = false) }
         viewModelScope.launch { container.authRepository.logout() }
+    }
+
+    // ── 修改密码（v0.9.1） ──────────────────────────────────────────────
+
+    /** 打开修改密码弹窗；每次打开都从空白输入开始。 */
+    fun requestChangePassword() = _uiState.update {
+        it.copy(
+            changePasswordDialog = true,
+            currentPassword = "",
+            newPassword = "",
+            confirmPassword = "",
+            passwordError = null,
+        )
+    }
+
+    fun onCurrentPasswordChange(value: String) = _uiState.update { it.copy(currentPassword = value, passwordError = null) }
+
+    fun onNewPasswordChange(value: String) = _uiState.update { it.copy(newPassword = value, passwordError = null) }
+
+    fun onConfirmPasswordChange(value: String) = _uiState.update { it.copy(confirmPassword = value, passwordError = null) }
+
+    /** 关闭弹窗并清空已输入的密码。 */
+    fun dismissChangePassword() = _uiState.update {
+        it.copy(
+            changePasswordDialog = false,
+            currentPassword = "",
+            newPassword = "",
+            confirmPassword = "",
+            passwordError = null,
+        )
+    }
+
+    /**
+     * 提交修改密码：先做客户端校验（全部填写、新密码 8–128 位、两次输入一致），
+     * 再调用服务端；成功后清空输入并关闭弹窗，失败（例如“当前密码不正确”）在弹窗内显示原因。
+     */
+    fun submitChangePassword() {
+        val state = _uiState.value
+        if (state.changingPassword) return
+        val error = PasswordPolicy.validateChange(state.currentPassword, state.newPassword, state.confirmPassword)
+        if (error != null) {
+            _uiState.update { it.copy(passwordError = error) }
+            return
+        }
+        viewModelScope.launch {
+            _uiState.update { it.copy(changingPassword = true, passwordError = null) }
+            when (val result = container.authRepository.changePassword(state.currentPassword, state.newPassword)) {
+                is AppResult.Success -> _uiState.update {
+                    it.copy(
+                        changingPassword = false,
+                        changePasswordDialog = false,
+                        currentPassword = "",
+                        newPassword = "",
+                        confirmPassword = "",
+                        passwordError = null,
+                        message = "密码修改成功",
+                    )
+                }
+                is AppResult.Failure -> _uiState.update { it.copy(changingPassword = false, passwordError = result.message) }
+            }
+        }
     }
 
     fun clearMessage() = _uiState.update { it.copy(message = null) }

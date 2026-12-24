@@ -96,11 +96,23 @@ class ServerUrlTest {
     }
 
     @Test
+    fun isValid_acceptsUppercaseScheme() {
+        // v0.9.1：scheme 不区分大小写（与 normalize 的识别规则一致）
+        assertTrue(ServerUrl.isValid("HTTP://192.168.1.10:8080"))
+        assertTrue(ServerUrl.isValid("Https://snow.example.com"))
+        assertTrue(ServerUrl.isValid("HTTPS://[2001:db8::1]:18080/api/v1"))
+        assertEquals("HTTP://192.168.1.10:8080", ServerUrl.normalize("HTTP://192.168.1.10:8080/"))
+        assertEquals("HTTP://192.168.1.10:8080/api/v1", ServerUrl.apiBase("HTTP://192.168.1.10:8080"))
+    }
+
+    @Test
     fun isValid_rejectsGarbage() {
         assertFalse(ServerUrl.isValid(""))
         assertFalse(ServerUrl.isValid("   "))
         assertFalse(ServerUrl.isValid("ftp://example.com"))
+        assertFalse(ServerUrl.isValid("FTP://example.com"))
         assertFalse(ServerUrl.isValid("http://"))
+        assertFalse(ServerUrl.isValid("HTTP://"))
         assertFalse(ServerUrl.isValid("http://exa mple.com"))
         assertFalse(ServerUrl.isValid("not a url"))
     }

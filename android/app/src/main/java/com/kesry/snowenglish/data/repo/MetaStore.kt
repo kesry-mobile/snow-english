@@ -18,6 +18,8 @@ object MetaKeys {
     const val PENDING_DAILY_GOAL = "pendingDailyGoal"
     /** v0.3.0：优先推送（GET /priority）上次成功结果的 JSON 缓存。 */
     const val PRIORITY_CACHE = "priorityCache"
+    /** v0.9.1：本地数据归属账号（"<规范化服务器地址>\n<用户名>"，见 [AccountOwner]）；缺失表示尚未绑定。 */
+    const val OWNER_ACCOUNT = "ownerAccount"
 }
 
 /** meta 键值表的简单封装（contentVersion、lastSyncAt、streak 等）。 */

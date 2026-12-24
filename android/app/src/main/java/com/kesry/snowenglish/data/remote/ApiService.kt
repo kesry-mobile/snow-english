@@ -18,6 +18,10 @@ interface ApiService {
     @POST("auth/login")
     suspend fun login(@Body body: LoginRequest): AuthResponse
 
+    /** v0.9.1：修改密码（需要 Bearer token）。成功后返回新 token，旧 token 立即失效。 */
+    @POST("auth/change-password")
+    suspend fun changePassword(@Body body: ChangePasswordRequest): AuthResponse
+
     @GET("me")
     suspend fun me(): UserDto
 
@@ -59,6 +63,13 @@ interface ApiService {
 
     @POST("progress/sync")
     suspend fun syncProgress(@Body body: ProgressSyncRequest): ProgressSyncResponse
+
+    /** v0.9.1：拉取服务端学习进度（按 updatedAt, wordId 升序；cursor 分页，limit ≤ 500）。 */
+    @GET("progress")
+    suspend fun progress(
+        @Query("cursor") cursor: String? = null,
+        @Query("limit") limit: Int = 500,
+    ): ProgressListResponse
 
     @POST("checkins")
     suspend fun checkin(@Body body: CheckinRequest): CheckinResponse

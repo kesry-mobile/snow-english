@@ -81,7 +81,8 @@ abstract class AppDatabase : RoomDatabase() {
         fun build(context: Context): AppDatabase =
             Room.databaseBuilder(context.applicationContext, AppDatabase::class.java, DB_NAME)
                 .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
-                .fallbackToDestructiveMigration()
+                // v0.9.1：仅在降级安装时清库；升级缺少迁移时不再静默清空学习数据（直接报错暴露遗漏的迁移）
+                .fallbackToDestructiveMigrationOnDowngrade()
                 .build()
     }
 }

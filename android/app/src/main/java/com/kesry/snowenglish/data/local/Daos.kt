@@ -164,6 +164,13 @@ interface ProgressDao {
     @Query("UPDATE progress SET dirty = 0 WHERE wordId IN (:wordIds)")
     suspend fun markClean(wordIds: List<Long>)
 
+    /**
+     * v0.9.1：仅当该行仍是上传时的版本（updatedAt 未变，即上传期间没有被再次复习）才清除 dirty，
+      * 避免把上传期间产生的新状态误标为已同步而丢失更新。
+     */
+    @Query("UPDATE progress SET dirty = 0 WHERE wordId = :wordId AND updatedAt = :updatedAt")
+    suspend fun markCleanIfUnchanged(wordId: Long, updatedAt: Long)
+
     @Query("SELECT COUNT(*) FROM progress WHERE state = 'mastered'")
     fun observeMasteredCount(): Flow<Int>
 

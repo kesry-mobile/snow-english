@@ -7,6 +7,7 @@ import org.junit.Test
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
+import java.time.ZonedDateTime
 
 class DateUtilsTest {
     @Test
@@ -64,5 +65,38 @@ class DateUtilsTest {
         assertEquals(2L, DateUtils.daysBetween("2026-12-20", "2026-12-22"))
         assertEquals(0L, DateUtils.daysBetween("2026-12-22", "2026-12-22"))
         assertNull(DateUtils.daysBetween("bad", "2026-12-22"))
+    }
+
+    // ── v0.9.1：本地午夜触发 ───────────────────────────────────────────
+
+    @Test
+    fun millisUntilNextLocalMidnight_isRemainingPartOfTheDay() {
+        val zone = ZoneId.of("Asia/Shanghai")
+        val evening = ZonedDateTime.of(2026, 12, 22, 23, 30, 0, 0, zone).toInstant().toEpochMilli()
+        assertEquals(30 * 60 * 1000L, DateUtils.millisUntilNextLocalMidnight(evening, zone))
+
+        val midnight = ZonedDateTime.of(2026, 12, 22, 0, 0, 0, 0, zone).toInstant().toEpochMilli()
+        assertEquals(86_400_000L, DateUtils.millisUntilNextLocalMidnight(midnight, zone))
+        assertEquals(1_000L, DateUtils.millisUntilNextLocalMidnight(midnight + 86_400_000L - 1_000L, zone))
+    }
+
+    @Test
+    fun millisUntilNextLocalMidnight_followsCalendarDayAcrossDstTransitions() {
+        val zone = ZoneId.of("America/New_York")
+        // 2026-03-08：夏令时开始，当天只有 23 小时
+        val springStart = ZonedDateTime.of(2026, 3, 8, 0, 0, 0, 0, zone).toInstant().toEpochMilli()
+        assertEquals(23 * 3_600_000L, DateUtils.millisUntilNextLocalMidnight(springStart, zone))
+        // 2026-11-01：夏令时结束，当天有 25 小时
+        val autumnStart = ZonedDateTime.of(2026, 11, 1, 0, 0, 0, 0, zone).toInstant().toEpochMilli()
+        assertEquals(25 * 3_600_000L, DateUtils.millisUntilNextLocalMidnight(autumnStart, zone))
+    }
+
+    @Test
+    fun millisUntilNextLocalMidnight_landsOnLocalMidnightOfTheNextDay() {
+        val zone = ZoneId.of("Asia/Shanghai")
+        val now = Instant.parse("2026-12-22T16:30:00Z").toEpochMilli() // 本地已是 12-23 00:30
+        val next = now + DateUtils.millisUntilNextLocalMidnight(now, zone)
+        assertEquals("2026-12-24", DateUtils.todayLocal(next, zone))
+        assertEquals("2026-12-23", DateUtils.todayLocal(next - 1L, zone))
     }
 }

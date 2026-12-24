@@ -4,7 +4,8 @@ package com.kesry.snowenglish.util
 object ServerUrl {
     /** 主机部分：IPv6 字面量（[2001:db8::1]）或普通主机名/IPv4。 */
     private const val HOST = "(\\[[0-9A-Fa-f:.]+\\]|[A-Za-z0-9.\\-]+)"
-    private val PATTERN = Regex("^https?://$HOST(:\\d{1,5})?(/[A-Za-z0-9._~\\-/]*)?$")
+    // v0.9.1：scheme 不区分大小写（normalize 已按 ignoreCase 识别 HTTP:// / HTTPS://，校验需保持一致）
+    private val PATTERN = Regex("^https?://$HOST(:\\d{1,5})?(/[A-Za-z0-9._~\\-/]*)?$", RegexOption.IGNORE_CASE)
 
     fun normalize(raw: String): String {
         var value = raw.trim()

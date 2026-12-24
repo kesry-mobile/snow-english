@@ -8,6 +8,7 @@ import com.kesry.snowenglish.data.remote.GrammarSectionDto
 import com.kesry.snowenglish.data.remote.GrammarSummaryDto
 import com.kesry.snowenglish.data.remote.PackDto
 import com.kesry.snowenglish.data.remote.PhraseDto
+import com.kesry.snowenglish.data.remote.ProgressDto
 import com.kesry.snowenglish.data.remote.PriorityResponse
 import com.kesry.snowenglish.data.remote.PrioritySentenceDto
 import com.kesry.snowenglish.data.remote.PriorityWordDto
@@ -194,6 +195,24 @@ fun SrsState.toEntity(
     updatedAt = now,
     dirty = dirty,
     snoozedUntil = snoozedUntil,
+)
+
+/**
+ * v0.9.1：GET /progress 的服务端行 → 本地进度。写入的行一律 dirty=false（已与服务端一致）；
+ * 时间字段解析失败时为 0。
+ */
+fun ProgressDto.toEntity(): ProgressEntity = ProgressEntity(
+    wordId = wordId,
+    state = state,
+    ease = ease,
+    intervalDays = intervalDays,
+    repetitions = repetitions,
+    lapses = lapses,
+    dueAt = DateUtils.parseRfc3339(dueAt),
+    lastReviewedAt = DateUtils.parseRfc3339(lastReviewedAt),
+    updatedAt = DateUtils.parseRfc3339(updatedAt),
+    dirty = false,
+    snoozedUntil = DateUtils.parseRfc3339(snoozedUntil),
 )
 
 // ── 单词本 ──────────────────────────────────────────────────────────────

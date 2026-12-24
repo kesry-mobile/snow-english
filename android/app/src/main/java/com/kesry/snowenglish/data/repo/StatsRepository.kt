@@ -10,7 +10,6 @@ import com.kesry.snowenglish.domain.stats.StatsCalculator
 import com.kesry.snowenglish.util.DateUtils
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
-import java.time.LocalDate
 
 /**
  * 统计仓库：以本地 daily_stats / progress 为主计算统计面板；
@@ -40,9 +39,11 @@ class StatsRepository(
         db.dailyStatsDao().observeAll(),
         db.progressDao().observeAll(),
         serverStats,
-    ) { statsEntities, progressEntities, server ->
+        // v0.9.1：跨过本地午夜后重新计算（否则只在数据库变化时刷新，“今天”会停留在昨天）
+        DateUtils.midnightTicker(),
+    ) { statsEntities, progressEntities, server, _ ->
         val stats: List<DailyStats> = statsEntities.map { it.toDomain() }
-        val today = LocalDate.now()
+        val today = DateUtils.localDateOf(System.currentTimeMillis())
         val todayDate = DateUtils.formatDate(today)
         val byDate: Map<String, DailyStats> = stats.associateBy { it.date }
         val activeDates = stats.filter { StatsCalculator.hasActivity(it) }

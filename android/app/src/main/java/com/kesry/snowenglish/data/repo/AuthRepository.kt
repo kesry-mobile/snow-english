@@ -3,6 +3,7 @@ package com.kesry.snowenglish.data.repo
 import com.kesry.snowenglish.data.local.AppDatabase
 import com.kesry.snowenglish.data.prefs.UserPrefs
 import com.kesry.snowenglish.data.remote.ApiService
+import com.kesry.snowenglish.data.remote.ChangePasswordRequest
 import com.kesry.snowenglish.data.remote.LoginRequest
 import com.kesry.snowenglish.data.remote.RegisterRequest
 import com.kesry.snowenglish.data.remote.UpdateMeRequest
@@ -10,7 +11,7 @@ import com.kesry.snowenglish.data.remote.UserDto
 import com.kesry.snowenglish.data.remote.apiCall
 import com.kesry.snowenglish.util.AppResult
 
-/** 账号与用户信息：登录、注册、/me、修改每日目标、退出登录。 */
+/** 账号与用户信息：登录、注册、修改密码、/me、修改每日目标、退出登录。 */
 class AuthRepository(
     private val api: ApiService,
     private val prefs: UserPrefs,
@@ -30,6 +31,8 @@ class AuthRepository(
                         AppResult.Failure("服务器返回的登录凭证为空")
                     }
                 } else {
+                    // v0.9.1：先确认本地数据归属（换了账号或服务器则清空），再写入登录态
+                    bindOwner(body.user.username.ifBlank { username.trim() })
                     prefs.setAuth(body.token, body.user)
                     AppResult.Success(body.user)
                 }
@@ -54,8 +57,31 @@ class AuthRepository(
                 if (body.token.isBlank()) {
                     AppResult.Failure("服务器返回的登录凭证为空")
                 } else {
+                    bindOwner(body.user.username.ifBlank { username.trim() })
                     prefs.setAuth(body.token, body.user)
                     AppResult.Success(body.user)
+                }
+            }
+            is AppResult.Failure -> result
+        }
+    }
+
+    /**
+     * 修改密码（v0.9.1）：POST /auth/change-password，成功后保存服务端返回的新 token（旧 token 已失效）。
+     * 当前密码不正确时服务端返回 400 INVALID_CURRENT_PASSWORD（“当前密码不正确”），这里原样返回服务端提示。
+     */
+    suspend fun changePassword(currentPassword: String, newPassword: String): AppResult<Unit> {
+        val result = apiCall {
+            api.changePassword(ChangePasswordRequest(currentPassword = currentPassword, newPassword = newPassword))
+        }
+        return when (result) {
+            is AppResult.Success -> {
+                val body = result.data
+                if (body.token.isBlank()) {
+                    AppResult.Failure("密码已修改，但服务器未返回新的登录凭证，请重新登录")
+                } else {
+                    prefs.setAuth(body.token, body.user)
+                    AppResult.Success(Unit)
                 }
             }
             is AppResult.Failure -> result
@@ -110,6 +136,28 @@ class AuthRepository(
     /** 退出登录：清除 token 与本地缓存数据（保留服务器地址、每日目标、TTS 语速等设置）。 */
     suspend fun logout() {
         prefs.clearAuth()
+        clearLocalUserData()
+    }
+
+    /**
+     * v0.9.1：登录 / 注册成功后、写入登录态之前调用。
+     * 本地数据已有归属且与新账号（或新服务器）不同 → 先清空上一个账号的本地数据，
+     * 避免其未同步的记录被上传 / 展示在新账号下；尚无归属（首次登录、退出登录之后）或同一账号 → 保留。
+     * 随后记录新的归属。这里不清除登录态。
+     */
+    private suspend fun bindOwner(username: String) {
+        val owner = AccountOwner.key(prefs.current().serverUrl, username)
+        if (AccountOwner.shouldClearLocalData(meta.get(MetaKeys.OWNER_ACCOUNT), owner)) {
+            clearLocalUserData()
+        }
+        meta.put(MetaKeys.OWNER_ACCOUNT, owner)
+    }
+
+    /**
+     * 清空与账号相关的本地数据（词库、语法、进度、单词本、统计、待同步队列、meta），回到首次登录前的状态；
+     * 保留服务器地址、每日目标、TTS 等设置。退出登录与“切换到其他账号登录”共用。
+     */
+    private suspend fun clearLocalUserData() {
         db.packDao().clear()
         db.wordDao().clear()
         db.grammarDao().clear()

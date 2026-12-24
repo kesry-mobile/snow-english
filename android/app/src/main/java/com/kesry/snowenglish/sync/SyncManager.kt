@@ -1,6 +1,8 @@
 package com.kesry.snowenglish.sync
 
+import androidx.room.withTransaction
 import com.kesry.snowenglish.data.local.AppDatabase
+import com.kesry.snowenglish.data.local.toEntity
 import com.kesry.snowenglish.data.prefs.UserPrefs
 import com.kesry.snowenglish.data.remote.ApiService
 import com.kesry.snowenglish.data.remote.CheckinRequest
@@ -14,6 +16,7 @@ import com.kesry.snowenglish.data.repo.MetaKeys
 import com.kesry.snowenglish.data.repo.MetaStore
 import com.kesry.snowenglish.data.repo.StatsRepository
 import com.kesry.snowenglish.data.repo.WordbookRepository
+import com.kesry.snowenglish.domain.stats.DurationPolicy
 import com.kesry.snowenglish.util.AppResult
 import com.kesry.snowenglish.util.DateUtils
 import kotlinx.serialization.json.JsonNull
@@ -29,12 +32,15 @@ data class SyncReport(
     val downloadedPacks: Int = 0,
     val grammarCount: Int = 0,
     val wordbookCount: Int = 0,
+    /** v0.9.1：本次从服务端拉取并新写入本地的进度条数（本地原本没有这些词的进度，例如换机 / 重新登录后）。 */
+    val pulledProgress: Int = 0,
 ) {
     val uploadedTotal: Int get() = uploadedProgress + uploadedCheckins + uploadedWordbook
 }
 
 /**
  * 同步编排（SyncWorker 与设置页“立即同步”共用）：
+ * 0. 拉取服务端进度（本地没有或未修改的行以服务端为准；v0.9.1）；
  * 1. 上传本地 dirty 进度（批量 ≤500）；
  * 2. 上传待同步打卡；
  * 3. 上传单词本状态变更；
@@ -42,7 +48,8 @@ data class SyncReport(
  * 5. 语法版本变化时刷新语法；
  * 6. 拉取单词本；
  * 7. 拉取统计摘要。
- * 任一步骤遇到可重试错误立即返回 Failure（由 WorkManager 退避重试，剩余待同步项保持不变）。
+ * 任一步骤遇到可重试错误立即返回 Failure（由 WorkManager 退避重试，剩余待同步项保持不变）；
+ * 步骤 0 失败只跳过拉取，不中断同步。
  */
 class SyncManager(
     private val api: ApiService,
@@ -63,6 +70,11 @@ class SyncManager(
             return AppResult.Success(SyncReport(skipped = true))
         }
         var report = SyncReport()
+
+        // 0) 拉取服务端进度（必须先于上传）：换机 / 重装 / 重新登录后本地进度为空，
+        //    不先拉取的话下一次复习会上传一份全新的调度并覆盖服务端上已有的状态。
+        //    本地为 dirty 的行保留本地状态并在步骤 1 上传；拉取失败只跳过，不中断同步。
+        report = report.copy(pulledProgress = pullRemoteProgress())
 
         // 1) 进度上传
         while (true) {
@@ -93,23 +105,16 @@ class SyncManager(
             val result = apiCall { api.syncProgress(ProgressSyncRequest(items)) }
             if (result is AppResult.Failure) return result
 
-            db.progressDao().markClean(syncable.map { it.wordId })
-            val doneIds = syncable.map { it.wordId }.toSet()
-            val pendingRows = db.pendingDao().getByType(PendingType.PROGRESS)
-            val toDelete = pendingRows.filter { row ->
-                val wordId = SyncPlanner.parseProgressWordId(row.payloadJson)
-                wordId != null && wordId in doneIds
-            }.map { it.id }
-            if (toDelete.isNotEmpty()) db.pendingDao().deleteByIds(toDelete)
+            // v0.9.1：逐行清除 dirty，且仅当该行在上传期间没有被再次修改（updatedAt 未变）时才清除；
+            // 期间又被复习的行保持 dirty，由下一轮循环继续上传，避免丢失这次更新。
+            for (p in syncable) {
+                db.progressDao().markCleanIfUnchanged(p.wordId, p.updatedAt)
+            }
+            deleteStaleProgressPending()
             report = report.copy(uploadedProgress = report.uploadedProgress + syncable.size)
         }
-        // 清理已无对应 dirty 进度的残留 pending 项（例如上次同步中途被杀）
-        val stillDirty = db.progressDao().getDirty(Int.MAX_VALUE).map { it.wordId }.toSet()
-        val staleProgress = db.pendingDao().getByType(PendingType.PROGRESS).filter { row ->
-            val wordId = SyncPlanner.parseProgressWordId(row.payloadJson)
-            wordId == null || wordId !in stillDirty
-        }.map { it.id }
-        if (staleProgress.isNotEmpty()) db.pendingDao().deleteByIds(staleProgress)
+        // 清理已无对应 dirty 进度的残留 pending 项（例如上次同步中途被杀、或没有 dirty 行可直接清理）
+        deleteStaleProgressPending()
 
         // 2) 打卡上传
         val checkinRows = db.pendingDao().getByType(PendingType.CHECKIN)
@@ -128,7 +133,8 @@ class SyncManager(
                         reviewedCount = statsRow.reviewed,
                         correctCount = statsRow.correct,
                         wrongCount = statsRow.wrong,
-                        durationSec = statsRow.durationSec,
+                        // v0.9.1：升级前写入的超长记录也截断到服务端上限（否则 400 后会被当作无效项丢弃）
+                        durationSec = statsRow.durationSec.coerceIn(0, DurationPolicy.MAX_DAY_SECONDS),
                     ),
                 )
             }
@@ -255,5 +261,50 @@ class SyncManager(
             SyncPlanner.parseCheckinDate(row.payloadJson) == date
         }
         if (rows.isNotEmpty()) db.pendingDao().deleteByIds(rows.map { it.id })
+    }
+
+    /**
+     * v0.9.1：分页拉取 GET /progress（limit 500，跟随 nextCursor 直到为空或不再变化）并写入本地。
+     * 每条记录在一个事务里读取并比较本地行：本地没有该词的进度、或本地行不是 dirty 时才写入 / 覆盖
+     * （dirty 行保留本地状态，随后由步骤 1 上传）；本地词（wordId <= 0）不处理。
+     * 任一页失败即停止拉取并返回已写入的条数，不中断整个同步。
+     * 返回本次新写入本地（此前本地没有该词进度）的条数。
+     */
+    private suspend fun pullRemoteProgress(): Int {
+        var cursor: String? = null
+        var guard = 0
+        var inserted = 0
+        while (guard < 200) {
+            guard++
+            val page = apiCall { api.progress(cursor = cursor, limit = SyncPlanner.PROGRESS_BATCH_SIZE) }
+            if (page !is AppResult.Success) return inserted
+            val data = page.data
+            db.withTransaction {
+                for (item in data.items) {
+                    if (item.wordId <= 0) continue
+                    val local = db.progressDao().get(item.wordId)
+                    if (!SyncPlanner.shouldApplyRemoteProgress(item.wordId, local)) continue
+                    db.progressDao().upsert(item.toEntity())
+                    if (local == null) inserted++
+                }
+            }
+            val next = data.nextCursor
+            if (next.isBlank() || next == cursor) break
+            cursor = next
+        }
+        return inserted
+    }
+
+    /**
+     * v0.9.1：清理已无对应 dirty 进度的 pending 项（已成功上传、或上次同步中途被杀的残留）。
+     * 仍为 dirty 的词（例如上传期间又被复习）保留其 pending 项，等待下一轮上传。
+     */
+    private suspend fun deleteStaleProgressPending() {
+        val stillDirty = db.progressDao().getDirty(Int.MAX_VALUE).map { it.wordId }.toSet()
+        val stale = db.pendingDao().getByType(PendingType.PROGRESS).filter { row ->
+            val wordId = SyncPlanner.parseProgressWordId(row.payloadJson)
+            wordId == null || wordId !in stillDirty
+        }.map { it.id }
+        if (stale.isNotEmpty()) db.pendingDao().deleteByIds(stale)
     }
 }

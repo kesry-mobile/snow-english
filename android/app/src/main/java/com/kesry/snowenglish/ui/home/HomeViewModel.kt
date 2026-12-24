@@ -9,13 +9,13 @@ import com.kesry.snowenglish.domain.model.PrioritySentence
 import com.kesry.snowenglish.domain.srs.CardState
 import com.kesry.snowenglish.domain.stats.GoalCalculator
 import com.kesry.snowenglish.util.DateUtils
+import com.kesry.snowenglish.util.reEmitAtMidnight
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
@@ -42,6 +42,7 @@ class HomeViewModel(private val container: AppContainer) : ViewModel() {
 
     private data class Snapshot(
         val nickname: String,
+        val dateLabel: String,
         val dailyGoal: Int,
         val today: DailyStats,
         val dueCount: Int,
@@ -55,10 +56,7 @@ class HomeViewModel(private val container: AppContainer) : ViewModel() {
     val uiState: StateFlow<UiState> = _uiState.asStateFlow()
 
     init {
-        val todayDate = DateUtils.todayLocal()
-        _uiState.update {
-            it.copy(dateLabel = LocalDate.now().format(DateTimeFormatter.ofPattern("M月d日 EEEE", Locale.CHINA)))
-        }
+        _uiState.update { it.copy(dateLabel = formatDateLabel(System.currentTimeMillis())) }
         // 先展示上次缓存的优先推送结果（离线可用），进入首页后 refresh() 再拉取最新
         viewModelScope.launch {
             val cached = runCatching { container.priorityRepository.cached() }.getOrNull()
@@ -74,13 +72,16 @@ class HomeViewModel(private val container: AppContainer) : ViewModel() {
         viewModelScope.launch {
             combine(
                 container.prefs.prefs,
-                container.studyRepository.observeDailyStats(),
+                // v0.9.1：跨过本地午夜后重新发射，“今天”的进度不会停留在昨天
+                container.studyRepository.observeDailyStats().reEmitAtMidnight(),
                 container.studyRepository.observeProgress(),
                 container.studyRepository.observeWords(),
                 container.studyRepository.observePendingCount(),
             ) { prefs, stats, progress, words, pending ->
-                val today = stats.firstOrNull { it.date == todayDate } ?: DailyStats.empty(todayDate)
+                // “今天”在每次发射时重新计算（数据变化或跨过午夜），而不是在 init 里固定
                 val now = System.currentTimeMillis()
+                val todayDate = DateUtils.todayLocal(now)
+                val today = stats.firstOrNull { it.date == todayDate } ?: DailyStats.empty(todayDate)
                 val due = progress.count {
                     it.state != CardState.NEW && it.dueAt <= now && it.snoozedUntil <= now
                 }
@@ -96,6 +97,7 @@ class HomeViewModel(private val container: AppContainer) : ViewModel() {
                 }
                 Snapshot(
                     nickname = prefs.nickname,
+                    dateLabel = formatDateLabel(now),
                     dailyGoal = prefs.dailyGoal,
                     today = today,
                     dueCount = due,
@@ -109,6 +111,7 @@ class HomeViewModel(private val container: AppContainer) : ViewModel() {
                     it.copy(
                         loading = false,
                         nickname = snapshot.nickname,
+                        dateLabel = snapshot.dateLabel,
                         dailyGoal = snapshot.dailyGoal,
                         today = snapshot.today,
                         dueCount = snapshot.dueCount,
@@ -149,5 +152,10 @@ class HomeViewModel(private val container: AppContainer) : ViewModel() {
     companion object {
         /** 首页“高频句子”最多展示条数。 */
         const val MAX_HIGH_FREQ_SENTENCES = 3
+
+        private val DATE_LABEL_FORMATTER: DateTimeFormatter = DateTimeFormatter.ofPattern("M月d日 EEEE", Locale.CHINA)
+
+        /** 顶部日期（如“12月22日 星期二”），按给定时钟所在的本地日期计算。 */
+        private fun formatDateLabel(now: Long): String = DateUtils.localDateOf(now).format(DATE_LABEL_FORMATTER)
     }
 }

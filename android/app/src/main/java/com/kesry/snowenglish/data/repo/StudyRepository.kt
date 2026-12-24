@@ -18,6 +18,7 @@ import com.kesry.snowenglish.domain.srs.Rating
 import com.kesry.snowenglish.domain.srs.SnoozePolicy
 import com.kesry.snowenglish.domain.srs.SrsScheduler
 import com.kesry.snowenglish.domain.srs.SrsState
+import com.kesry.snowenglish.domain.stats.DurationPolicy
 import com.kesry.snowenglish.domain.stats.GoalCalculator
 import com.kesry.snowenglish.domain.study.StudyQueuePlanner
 import com.kesry.snowenglish.sync.PendingType
@@ -236,7 +237,8 @@ class StudyRepository(
         val today = db.dailyStatsDao().get(date)?.toDomain() ?: DailyStats.empty(date)
         val goal = prefs.current().dailyGoal
         val updated = today.copy(
-            durationSec = today.durationSec + durationSec.coerceAtLeast(0),
+            // v0.9.1：单次会话时长与当日累计时长都设上限（服务端打卡 durationSec 最大 86400，超出返回 400）
+            durationSec = DurationPolicy.addSessionDuration(today.durationSec, durationSec),
             goalMet = GoalCalculator.isGoalMet(today.learned, today.reviewed, goal),
         )
         db.dailyStatsDao().upsert(updated.toEntity())

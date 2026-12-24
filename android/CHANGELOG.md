@@ -5,6 +5,13 @@ Format based on [Keep a Changelog](https://keepachangelog.com/); versioning foll
 
 ## [0.9.1] - 2026-12-24
 
+### Added
+
+- Learning progress is pulled from the server before every upload (`GET /progress`, pages of 500). After logging out, reinstalling or moving to a new phone every word used to be `new` locally, so the next review uploaded a fresh schedule that overwrote the server's state. A server row now replaces the local row only when the local row is missing or not dirty; dirty rows keep their local state and are uploaded as before, and local-only words (wordId ≤ 0) are never touched. If the request fails the pull is skipped and the sync continues. "立即同步" reports how many progress rows were restored when it pulled rows the phone did not have.
+- Every API request now sends `X-Timezone-Offset` (the phone's offset from UTC in minutes, recomputed per request so daylight-saving changes are honoured). The server uses it to resolve "today" and streaks in the user's calendar day.
+- "修改密码" in Settings → 账号 opens a dialog (current password, new password, confirm new password). The input is validated on the phone (all fields filled, new password 8–128 characters, both entries identical), the server's reason is shown in the dialog on failure (e.g. "当前密码不正确" for a wrong current password), and the new token returned by the server is stored so the old, now invalid, token is no longer used. The password fields are cleared after a successful change.
+- Unit tests for the timezone offset, the pull decision and `GET /progress` decoding, the account-owner key, the change-password validation and request body, the duration limits and the midnight timer (`TimezoneOffsetTest`, `SyncPullTest`, `AccountScopeTest`, `DurationPolicyTest`, `DateUtilsTest`).
+
 ### Fixed
 
 - One stale queued item no longer stops every sync. When an upload is rejected with a client error that will never succeed on retry (HTTP 400 / 404 etc., but not 401 / 403 / 429) — for example a wordbook entry the admin deleted on the server, or check-in data the server refuses — that item is now dropped and the sync continues with the remaining items. Before, the same item failed on every sync, so the manifest, pack updates, wordbook refresh and statistics were never reached again and Home kept showing "有 N 项学习记录待同步".
@@ -12,6 +19,12 @@ Format based on [Keep a Changelog](https://keepachangelog.com/); versioning foll
 - "已记住" can be undone. "加入学习" on a remembered word now clears the 30-day snooze both locally (wordbook entry and learning progress; the word is due again immediately) and on the server (the PATCH request sends `"snoozedUntil": null` explicitly). Before, the word stayed hidden from the study queue and the priority feed for up to 30 days.
 - Registering on a server whose registration mode is `approval` now says "注册成功，请等待管理员审核后再登录" instead of "服务器返回的登录凭证为空".
 - Word packs and grammar edited in the admin backend are now downloaded: the server (0.5.1) advances the pack version and `grammarVersion` on such edits, which is what this app compares against.
+- A review made while that same word was being uploaded is no longer lost. The dirty flag of each uploaded row is now cleared only if the row was not modified in the meantime (`markCleanIfUnchanged`); a row that changed stays dirty, keeps its queue entry and is uploaded again in the next round. Before, the whole batch was marked clean unconditionally, so the newer state was never sent.
+- Local data now belongs to an account. Logging in records the owner (`<server URL>\n<username>`) and, when a different account or a different server logs in, the previous account's unsynced progress, wordbook, daily statistics and queue are cleared first (exactly as "退出登录" does). Before, after the 30-day token expiry a different account could log in on top of the previous user's data and upload it as its own. Logging back into the same account still keeps the local data.
+- Session duration is capped: a single session adds at most 4 hours and a day's total is clamped to 86400 seconds, the limit the server accepts for a check-in. Before, an absurd wall-clock difference (device clock changed, app left open overnight) made the server reject the check-in with HTTP 400.
+- "Today" no longer goes stale after midnight. The Home card and the statistics dashboard recompute the current date when the data changes and again at the next local midnight (a cancellable timer in `DateUtils`), instead of keeping the date they captured when the screen opened.
+- The server address accepts an uppercase scheme (`HTTP://` / `HTTPS://`); validation now matches what `ServerUrl.normalize` already accepted.
+- Room only falls back to destructive migration when the app is downgraded. An upgrade without a migration now fails loudly instead of silently wiping the learning data.
 - Unit tests for the poison-item rule, the `clearSnooze` queue payload and the explicit-null request body (`SyncPlannerTest`).
 
 ### Changed

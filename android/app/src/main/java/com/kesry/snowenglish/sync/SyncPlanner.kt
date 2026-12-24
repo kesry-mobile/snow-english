@@ -1,5 +1,6 @@
 package com.kesry.snowenglish.sync
 
+import com.kesry.snowenglish.data.local.ProgressEntity
 import com.kesry.snowenglish.util.AppResult
 import com.kesry.snowenglish.util.AppJson
 import kotlinx.serialization.Serializable
@@ -81,4 +82,14 @@ object SyncPlanner {
     /** 进度待同步项提取 wordId（忽略无法解析的脏数据）。 */
     fun progressWordIds(payloads: List<String>): List<Long> =
         payloads.mapNotNull { parseProgressWordId(it) }.distinct()
+
+    /**
+     * v0.9.1：拉取服务端进度（GET /progress）时，该行是否写入 / 覆盖本地：
+     * - 本地没有该词的进度（换机 / 重装 / 重新登录后）→ 写入；
+     * - 本地行不是 dirty（已与服务端一致）→ 以服务端数据为准（多设备）；
+     * - 本地行 dirty（有未上传的变更）→ 保留本地状态，由上传步骤同步到服务端；
+     * - 本地词（wordId <= 0，例如单词本“加入学习”生成的负 id 词）不参与同步，永不覆盖。
+     */
+    fun shouldApplyRemoteProgress(wordId: Long, local: ProgressEntity?): Boolean =
+        wordId > 0 && local?.dirty != true
 }

@@ -26,6 +26,13 @@ data class LoginRequest(
     val password: String,
 )
 
+/** v0.9.1：修改密码请求（POST /auth/change-password，需要 Bearer token）。 */
+@Serializable
+data class ChangePasswordRequest(
+    val currentPassword: String,
+    val newPassword: String,
+)
+
 @Serializable
 data class UserStatsDto(
     val streak: Int = 0,
@@ -217,6 +224,30 @@ data class ProgressSyncRequest(val items: List<ProgressSyncItem>)
 data class ProgressSyncResponse(
     val accepted: Int = 0,
     val updatedAt: String = "",
+)
+
+/**
+ * v0.9.1：GET /progress 返回的单条进度。与 [ProgressSyncItem]（上传用）不同，
+ * 服务端对从未复习过的词返回 `lastReviewedAt: null`，且每条带 `updatedAt`，因此单独定义响应 DTO。
+ */
+@Serializable
+data class ProgressDto(
+    val wordId: Long = 0,
+    val state: String = "",
+    val dueAt: String = "",
+    val intervalDays: Double = 0.0,
+    val ease: Double = 0.0,
+    val repetitions: Int = 0,
+    val lapses: Int = 0,
+    val lastReviewedAt: String? = null,
+    val snoozedUntil: String? = null,
+    val updatedAt: String = "",
+)
+
+@Serializable
+data class ProgressListResponse(
+    val items: List<ProgressDto> = emptyList(),
+    val nextCursor: String = "",
 )
 
 // ── 打卡与统计 ──────────────────────────────────────────────────────────

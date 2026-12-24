@@ -8,6 +8,7 @@ import com.kesry.snowenglish.data.remote.ApiClient
 import com.kesry.snowenglish.data.remote.ApiService
 import com.kesry.snowenglish.data.remote.AuthInterceptor
 import com.kesry.snowenglish.data.remote.BaseUrlInterceptor
+import com.kesry.snowenglish.data.remote.TimezoneOffsetInterceptor
 import com.kesry.snowenglish.data.repo.AuthRepository
 import com.kesry.snowenglish.data.repo.ContentRepository
 import com.kesry.snowenglish.data.repo.ExampleRepository
@@ -69,6 +70,8 @@ class AppContainer(app: Application) {
                 onUnauthorized = { unauthorizedEvents.tryEmit(Unit) },
             ),
         )
+        // v0.9.1：每个请求附带本地时区偏移，服务端按用户的本地日历日计算“今天”/连续打卡
+        .addInterceptor(TimezoneOffsetInterceptor())
         .build()
 
     private val api: ApiService = ApiClient.create(okHttpClient)

@@ -6,6 +6,10 @@ import java.time.OffsetDateTime
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.temporal.ChronoUnit
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flow
 
 /** 日期与时间工具：接口使用 UTC RFC3339，打卡日期使用本地时区的 yyyy-MM-dd。 */
 object DateUtils {
@@ -54,4 +58,33 @@ object DateUtils {
         val end = parseDate(to) ?: return null
         return ChronoUnit.DAYS.between(start, end)
     }
+
+    /**
+     * 距离下一个本地午夜（[zone] 的日历日）的毫秒数（v0.9.1）。
+     * 夏令时切换当天可能是 23 或 25 小时，按实际时长计算。
+     */
+    fun millisUntilNextLocalMidnight(now: Long, zone: ZoneId = ZoneId.systemDefault()): Long {
+        val nextMidnight = localDateOf(now, zone).plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
+        return nextMidnight - now
+    }
+
+    /**
+     * 本地午夜触发器（v0.9.1）：订阅后立即发射一次，之后在每个本地午夜（再等 1 秒，确保已经跨日）发射；
+     * 随收集者取消而结束。用于让依赖“今天”的界面状态在跨天后重新计算。
+     */
+    fun midnightTicker(
+        zone: ZoneId = ZoneId.systemDefault(),
+        now: () -> Long = System::currentTimeMillis,
+    ): Flow<Unit> = flow {
+        while (true) {
+            emit(Unit)
+            delay(millisUntilNextLocalMidnight(now(), zone) + 1_000L)
+        }
+    }
+
+    /** [this] 每次发射后、以及每个本地午夜，重新发射最新值（跨天后重新计算“今天”）。 */
+    fun <T> Flow<T>.reEmitAtMidnight(
+        zone: ZoneId = ZoneId.systemDefault(),
+        now: () -> Long = System::currentTimeMillis,
+    ): Flow<T> = combine(this, midnightTicker(zone, now)) { value, _ -> value }
 }
