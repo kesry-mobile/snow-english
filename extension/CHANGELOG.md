@@ -14,6 +14,21 @@ Format based on [Keep a Changelog](https://keepachangelog.com/); versioning foll
 - The About text no longer claims that page content is never uploaded: it now states that saved words and translated sentences/articles are stored on the configured self-hosted server (or kept locally until one is configured).
 - Version bumped to 0.4.2 (`manifest.json` / `package.json` / options and popup version labels).
 
+### Added
+
+- "修改密码" in the options page account section (visible when logged in): calls `POST /auth/change-password` and stores the new token the server returns (the old token stops working immediately). A wrong current password shows the server's message.
+
+### Fixed (continued)
+
+- Full-page translation skips visually hidden elements (screen-reader-only text, image-replacement headings, `visibility: hidden`, `opacity: 0`, `aria-hidden="true"`), so their translations are no longer inserted as visible text.
+- Translation-only mode keeps the original child nodes in a hidden wrapper inside the element instead of serialising them to HTML; "恢复原文" moves them back, so event listeners registered by page scripts survive (state left by older versions is still restored the old way).
+- Every provider request has a 15-second timeout; a hanging provider now falls through to the next one instead of leaving the card on "翻译中…". Caller cancellation still aborts without fallback.
+- Circuit breaker for the Bing provider: after 3 consecutive failures (within 30 s) Bing is skipped for 60 s, then one probe is allowed; caller cancellations do not count, timeouts do. Prevents bursts of failing requests on large pages.
+- Queued words and sentences/articles record the account that saved them; after switching account or server, items of another account stay in the local queue and are not uploaded to the new one. Unowned items (saved while logged out or by older versions) are still claimed by the account that logs in.
+- When a full passage queue forces dropping older unsynced content, a toast now says so instead of only reporting "已暂存".
+- The Shadow DOM is closed, so page scripts cannot reach the translate trigger; translation blocks whose original paragraph was removed by the page are cleaned up automatically.
+- Removed the unused `activeTab` permission.
+
 ## [0.4.1] - 2026-12-24
 
 ### Fixed

@@ -4,6 +4,7 @@ import {
   DEFAULT_SETTINGS,
   MAX_CACHEABLE_TEXT_LENGTH,
   MAX_TEXT_LENGTH,
+  PROVIDER_TIMEOUT_MS,
   TRANSLATE_CACHE_MAX_ENTRIES,
   TRANSLATE_CACHE_TTL_MS,
   TRANSLATE_CACHE_VERSION,
@@ -25,6 +26,8 @@ import { ProviderError } from './types';
  * - 缓存按实际 provider 存储（不再写 auto 键）；auto 只信任首选 provider 的缓存，
  *   首选失败后才使用后备 provider 的缓存/请求（TTL 7 天，最多 500 条）。
  * - 长文本（>2000 字符）按段落/句子切分后逐段翻译再拼接。
+ * - 每个翻译源请求都有超时（默认 15 秒）：超时记为“<id>: 请求超时”并回退到下一个翻译源；
+ *   调用方取消（signal 中止）时不回退，直接抛出 ABORTED。
  */
 
 export interface ProviderRequest {
@@ -59,6 +62,8 @@ export interface TranslateDeps {
   providers: Partial<Record<ProviderId, ProviderFn>>;
   cache?: CacheAccessor;
   now?: () => number;
+  /** 单个翻译源请求的超时（毫秒），默认 PROVIDER_TIMEOUT_MS；≤0 表示不设超时。 */
+  providerTimeoutMs?: number;
 }
 
 export interface TranslateResult {
@@ -224,6 +229,56 @@ function cacheableText(raw: string, text: string): boolean {
   return raw.length <= MAX_CACHEABLE_TEXT_LENGTH && text.length <= MAX_CACHEABLE_TEXT_LENGTH;
 }
 
+/**
+ * translateWithProvider 因超时而中止请求时使用的 AbortSignal.reason。
+ * 熔断器据此区分“翻译源挂起超时”（计入失败）与“调用方取消”（不计入失败）。
+ */
+export const PROVIDER_TIMEOUT_ABORT_REASON: unique symbol = Symbol('snow-provider-timeout');
+
+/**
+ * 调用翻译源并施加超时：
+ * - 翻译源收到的是组合后的 signal：调用方取消（req.signal 中止）时一并中止；
+ * - 超时后中止请求，并以 ProviderError(TIMEOUT) 结束等待（即使翻译源不响应 signal 也不会一直挂起）；
+ * - 无论成功或失败都会清除定时器并移除对调用方 signal 的监听。
+ */
+async function callProviderWithTimeout(
+  id: ProviderId,
+  provider: ProviderFn,
+  req: ProviderRequest,
+  timeoutMs: number,
+): Promise<string> {
+  const controller = new AbortController();
+  const external = req.signal;
+  const onExternalAbort = (): void => controller.abort();
+  if (external) {
+    if (external.aborted) controller.abort();
+    else external.addEventListener('abort', onExternalAbort, { once: true });
+  }
+
+  let timedOut = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_resolve, reject) => {
+    if (timeoutMs > 0) {
+      timer = setTimeout(() => {
+        timedOut = true;
+        controller.abort(PROVIDER_TIMEOUT_ABORT_REASON);
+        reject(new ProviderError('TIMEOUT', '请求超时', { provider: id }));
+      }, timeoutMs);
+    }
+  });
+
+  try {
+    return await Promise.race([provider({ ...req, signal: controller.signal }), timeout]);
+  } catch (error) {
+    // 超时后翻译源自身也会因 signal 中止而报错：统一按“请求超时”记录，便于回退与熔断统计。
+    if (timedOut && !external?.aborted) throw new ProviderError('TIMEOUT', '请求超时', { provider: id });
+    throw error;
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+    external?.removeEventListener('abort', onExternalAbort);
+  }
+}
+
 async function translateWithProvider(
   id: ProviderId,
   provider: ProviderFn,
@@ -233,12 +288,13 @@ async function translateWithProvider(
   signal: AbortSignal | undefined,
   cache: CacheAccessor | undefined,
   key: string,
+  timeoutMs: number,
 ): Promise<string> {
   const chunks = splitLongText(raw, MAX_TEXT_LENGTH);
   const parts: string[] = [];
   for (const chunk of chunks) {
     if (signal?.aborted) throw new ProviderError('ABORTED', '翻译已取消');
-    const translated = await provider({ text: chunk, from, to, signal });
+    const translated = await callProviderWithTimeout(id, provider, { text: chunk, from, to, signal }, timeoutMs);
     const trimmed = (translated ?? '').trim();
     if (!trimmed) {
       throw new ProviderError('EMPTY_RESULT', `${id} 返回了空译文`, { provider: id });
@@ -272,6 +328,7 @@ export async function translateText(req: TranslateRequest, deps: TranslateDeps):
   const to = req.to ?? DEFAULT_SETTINGS.targetLang;
   const from = req.from ?? 'auto';
   const cache = deps.cache;
+  const providerTimeoutMs = deps.providerTimeoutMs ?? PROVIDER_TIMEOUT_MS;
 
   const cachedResult = (id: ProviderId): TranslateResult | null => {
     const key = translateCacheKey(raw, to, id);
@@ -305,6 +362,7 @@ export async function translateText(req: TranslateRequest, deps: TranslateDeps):
         req.signal,
         cache,
         key,
+        providerTimeoutMs,
       );
       return { text, provider: id, requested, cached: false, key, to, from };
     } catch (error) {

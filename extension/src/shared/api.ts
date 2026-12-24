@@ -81,6 +81,13 @@ function jsonInit(body: unknown, token?: string): RequestInit {
   return { method: 'POST', headers, body: JSON.stringify(body) };
 }
 
+/**
+ * 同步请求只携带服务端协议中的字段：队列项上用于区分账号归属的 owner 只保存在本地，不上传。
+ */
+function withoutOwner<T extends { owner?: string }>(items: readonly T[]): Array<Omit<T, 'owner'>> {
+  return items.map(({ owner: _owner, ...rest }) => rest);
+}
+
 async function request<T>(url: string, init: RequestInit, options: RequestOptions = {}): Promise<T> {
   const fetchImpl: FetchLike = options.fetchImpl ?? ((input, initArg) => fetch(input, initArg));
   const timeoutMs = options.timeoutMs ?? SERVER_REQUEST_TIMEOUT_MS;
@@ -203,6 +210,27 @@ export async function register(
   return parseRegisterResponse(data);
 }
 
+/**
+ * 修改密码：POST /auth/change-password（需要当前 token）。
+ * 成功时服务端返回新 token（旧 token 立即失效），调用方必须保存新 token；
+ * 当前密码不正确时服务端返回 400 + INVALID_CURRENT_PASSWORD（不是 401），
+ * 这里统一转成带该 code/message 的 ApiError。
+ */
+export async function changePassword(
+  serverUrl: string,
+  token: string,
+  currentPassword: string,
+  newPassword: string,
+  options: RequestOptions = {},
+): Promise<AuthResponse> {
+  const data = await request<AuthResponse>(
+    `${apiBase(serverUrl)}/auth/change-password`,
+    jsonInit({ currentPassword, newPassword }, token),
+    options,
+  );
+  return ensureAuthResponse(data);
+}
+
 /** 同步单词本（单次最多 100 条由调用方保证；服务端返回 items 用于出队）。 */
 export async function syncWordbook(
   serverUrl: string,
@@ -213,7 +241,7 @@ export async function syncWordbook(
   if (items.length === 0) return { accepted: 0, duplicates: 0, items: [] };
   const data = await request<SyncResponse>(
     `${apiBase(serverUrl)}/wordbook/sync`,
-    jsonInit({ items }, token),
+    jsonInit({ items: withoutOwner(items) }, token),
     options,
   );
   const parsed = data as Partial<SyncResponse> | null;
@@ -340,7 +368,7 @@ export async function syncPassages(
   }
   const data = await request<unknown>(
     `${apiBase(serverUrl)}/passages/sync`,
-    jsonInit({ items }, token),
+    jsonInit({ items: withoutOwner(items) }, token),
     options,
   );
   return parsePassageSyncResponse(data);

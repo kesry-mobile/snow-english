@@ -11,6 +11,8 @@ import type { QueueItem, SaveWordInput } from './types';
 export interface CreateQueueItemOptions {
   clientId?: string;
   capturedAt?: string;
+  /** 归属账号 ownerKey(serverUrl, userId)；缺省表示未标记归属，同步时由当前登录账号认领。 */
+  owner?: string;
 }
 
 /** 按 UTF-8 字节数截断字符串，且不会截断在某个字符中间。 */
@@ -46,6 +48,8 @@ export function createQueueItem(input: SaveWordInput, options: CreateQueueItemOp
   const sourceUrl = input.sourceUrl?.trim();
   // 服务端限制 sourceUrl 不超过 2048 字节；超长会导致整批同步被拒绝。
   if (sourceUrl) item.sourceUrl = fitUtf8Bytes(sourceUrl, MAX_SOURCE_URL_BYTES);
+  // 归属账号只在本地使用：保存时已登录才记录，不会发送到服务端（见 api.ts）。
+  if (options.owner) item.owner = options.owner;
   return item;
 }
 
@@ -102,6 +106,15 @@ export function enqueueWord(
 export function takeBatch(queue: readonly QueueItem[], limit: number = SYNC_BATCH_SIZE): QueueItem[] {
   if (limit <= 0) return [];
   return queue.slice(0, limit);
+}
+
+/**
+ * 当前账号可以同步的条目：没有归属（旧版本或离线保存，由当前登录账号认领）
+ * 或归属等于当前 owner 的条目。属于其他账号的条目留在队列中，不会被发送。
+ * 单词队列与句子/文章队列共用。
+ */
+export function selectOwnedItems<T extends { owner?: string }>(queue: readonly T[], owner: string): T[] {
+  return queue.filter((item) => item.owner === undefined || item.owner === owner);
 }
 
 /** 按 clientId 移除已同步（服务端已接受或判定为重复）的条目。 */

@@ -10,6 +10,7 @@ import {
 import type {
   ApplyUpdateData,
   BilingualStyle,
+  ChangePasswordResult,
   LastSync,
   LoginResult,
   Message,
@@ -46,6 +47,12 @@ const els = {
   registerBtn: byId<HTMLButtonElement>('register-btn'),
   testServerBtn: byId<HTMLButtonElement>('test-server-btn'),
   logoutBtn: byId<HTMLButtonElement>('logout-btn'),
+  changePasswordPanel: byId<HTMLDivElement>('change-password-panel'),
+  currentPassword: byId<HTMLInputElement>('current-password'),
+  newPassword: byId<HTMLInputElement>('new-password'),
+  confirmPassword: byId<HTMLInputElement>('confirm-password'),
+  changePasswordBtn: byId<HTMLButtonElement>('change-password-btn'),
+  passwordMessage: byId<HTMLParagraphElement>('password-message'),
   authMessage: byId<HTMLParagraphElement>('auth-message'),
   connectionMessage: byId<HTMLParagraphElement>('connection-message'),
   pendingCount: byId<HTMLSpanElement>('pending-count'),
@@ -71,6 +78,7 @@ const els = {
 
 let statusData: StatusData | null = null;
 let authBusy = false;
+let passwordBusy = false;
 let savingSettings = false;
 let updateBusy = false;
 
@@ -195,6 +203,8 @@ async function refreshStatus(prefill = false): Promise<void> {
   els.accountPill.classList.remove('pill-muted', 'pill-ok', 'pill-error');
   els.accountPill.classList.add(loggedIn ? 'pill-ok' : 'pill-muted');
   els.logoutBtn.hidden = !loggedIn;
+  els.changePasswordPanel.hidden = !loggedIn;
+  if (!loggedIn) hideMessage(els.passwordMessage);
   els.pendingCount.textContent = String(pending);
   els.pendingPassages.textContent = `${pendingSentences}/${pendingArticles}`;
   els.pendingPassages.title = `待同步句子 ${pendingSentences} 条、文章 ${pendingArticles} 篇`;
@@ -489,6 +499,48 @@ async function handleApplyUpdate(): Promise<void> {
 // 初始化
 // ---------------------------------------------------------------------------
 
+/** 修改密码：需要已登录；成功后后台已保存服务端返回的新 token（旧 token 立即失效）。 */
+async function handleChangePassword(): Promise<void> {
+  if (passwordBusy || authBusy) return;
+  const currentPassword = els.currentPassword.value;
+  const newPassword = els.newPassword.value;
+  const confirmPassword = els.confirmPassword.value;
+  if (!currentPassword) {
+    setMessage(els.passwordMessage, '请输入当前密码', 'error');
+    els.currentPassword.focus();
+    return;
+  }
+  if (newPassword.length < 8 || newPassword.length > 128) {
+    setMessage(els.passwordMessage, '新密码长度需为 8–128 位', 'error');
+    els.newPassword.focus();
+    return;
+  }
+  if (newPassword !== confirmPassword) {
+    setMessage(els.passwordMessage, '两次输入的新密码不一致', 'error');
+    els.confirmPassword.focus();
+    return;
+  }
+
+  passwordBusy = true;
+  els.changePasswordBtn.disabled = true;
+  hideMessage(els.passwordMessage);
+  const result = await safeSend<ChangePasswordResult>({
+    type: 'changePassword',
+    currentPassword,
+    newPassword,
+  });
+  passwordBusy = false;
+  els.changePasswordBtn.disabled = false;
+  if (!result.ok) {
+    setMessage(els.passwordMessage, `修改密码失败：${result.error.message}`, 'error');
+    return;
+  }
+  els.currentPassword.value = '';
+  els.newPassword.value = '';
+  els.confirmPassword.value = '';
+  setMessage(els.passwordMessage, '密码已修改', 'ok');
+}
+
 function bindEvents(): void {
   els.loginBtn.addEventListener('click', () => {
     void handleAuth('login');
@@ -501,6 +553,9 @@ function bindEvents(): void {
   });
   els.testServerBtn.addEventListener('click', () => {
     void handleTestServer();
+  });
+  els.changePasswordBtn.addEventListener('click', () => {
+    void handleChangePassword();
   });
   els.saveSettingsBtn.addEventListener('click', () => {
     void saveForm('save');

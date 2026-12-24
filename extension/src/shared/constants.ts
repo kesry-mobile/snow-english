@@ -124,6 +124,18 @@ export const MENU_IDS = {
 
 export const SERVER_REQUEST_TIMEOUT_MS = 15000;
 
+/** 翻译源单次请求的超时（毫秒）：连接挂起时中止该翻译源并回退到下一个。 */
+export const PROVIDER_TIMEOUT_MS = 15000;
+
+/** 翻译源熔断：连续失败达到该次数即熔断（失败次数只在下面的统计窗口内累计）。 */
+export const PROVIDER_BREAKER_FAILURES = 3;
+
+/** 失败次数的统计窗口（毫秒）：间隔超过窗口的失败不算“连续”，从窗口外重新计数。 */
+export const PROVIDER_BREAKER_WINDOW_MS = 30_000;
+
+/** 熔断后的冷却时间（毫秒）：过后放行一次探测请求，成功则恢复，失败则继续熔断。 */
+export const PROVIDER_BREAKER_COOLDOWN_MS = 60_000;
+
 /** 默认服务器地址是占位地址，扩展会把它展示给用户，但不会偷偷替换。 */
 export const DEFAULT_SERVER_URL = DEFAULT_SETTINGS.serverUrl;
 
@@ -135,6 +147,14 @@ export function normalizeServerUrl(value: unknown): string {
   if (typeof value !== 'string') return DEFAULT_SETTINGS.serverUrl;
   const trimmed = value.trim().replace(/\/+$/, '');
   return trimmed || DEFAULT_SETTINGS.serverUrl;
+}
+
+/**
+ * 队列项的归属键：规范化服务器地址 + 用户 id。
+ * 退出登录或切换账号/服务器后，属于其他账号的待同步条目仍保留在本地队列，但不会再上传。
+ */
+export function ownerKey(serverUrl: string, userId: number): string {
+  return `${normalizeServerUrl(serverUrl)}|${userId}`;
 }
 
 /**

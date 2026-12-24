@@ -4,7 +4,7 @@
   "version": "0.4.2",
   "description": "免费划词翻译、整页翻译（双语对照/仅译文），一键收藏生词并同步到雪英语服务端。",
   "minimum_chrome_version": "120",
-  "permissions": ["storage", "contextMenus", "alarms", "activeTab", "scripting"],
+  "permissions": ["storage", "contextMenus", "alarms", "scripting"],
   "host_permissions": ["<all_urls>"],
   "background": {
     "service_worker": "background.js",

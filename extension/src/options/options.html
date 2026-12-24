@@ -53,6 +53,27 @@
           <button id="logout-btn" class="button button-danger" type="button" hidden>退出登录</button>
         </div>
 
+        <div id="change-password-panel" hidden>
+          <div class="grid grid-2">
+            <div class="field">
+              <label for="current-password">当前密码</label>
+              <input id="current-password" type="password" placeholder="当前密码" autocomplete="current-password" />
+            </div>
+            <div class="field">
+              <label for="new-password">新密码</label>
+              <input id="new-password" type="password" placeholder="8–128 位" autocomplete="new-password" />
+            </div>
+            <div class="field">
+              <label for="confirm-password">确认新密码</label>
+              <input id="confirm-password" type="password" placeholder="再次输入新密码" autocomplete="new-password" />
+            </div>
+          </div>
+          <div class="button-row">
+            <button id="change-password-btn" class="button" type="button">修改密码</button>
+          </div>
+          <p id="password-message" class="message" role="status" hidden></p>
+        </div>
+
         <p id="auth-message" class="message" role="status" hidden></p>
         <p id="connection-message" class="message" role="status" hidden></p>
 

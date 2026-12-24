@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { ApiError } from '../src/shared/api';
+import { ownerKey } from '../src/shared/constants';
 import {
   fitUtf8Bytes,
   chunkQueue,
@@ -8,6 +9,7 @@ import {
   isRejectedItemError,
   removeByClientIds,
   retryBatchItemByItem,
+  selectOwnedItems,
   takeBatch,
 } from '../src/shared/queue';
 import type { QueueItem } from '../src/shared/types';
@@ -248,5 +250,24 @@ describe('retryBatchItemByItem', () => {
     expect(isRejectedItemError(new ApiError('INTERNAL', 'boom', 500))).toBe(false);
     expect(isRejectedItemError(new Error('boom'))).toBe(false);
     expect(isRejectedItemError(null)).toBe(false);
+  });
+});
+
+describe('selectOwnedItems / ownerKey', () => {
+  const owned = (clientId: string, owner?: string): QueueItem => {
+    const it = makeItem({ clientId, word: `word-${clientId}` });
+    return owner ? { ...it, owner } : it;
+  };
+
+  it('builds the owner key from the normalized server url and the user id', () => {
+    expect(ownerKey('https://api.example.com/', 7)).toBe('https://api.example.com|7');
+  });
+
+  it('selects unowned and own items and leaves other accounts\' items in the queue', () => {
+    const queue = [owned('a'), owned('b', 'https://api.example.com|1'), owned('c', 'https://api.example.com|2')];
+    expect(selectOwnedItems(queue, 'https://api.example.com|1').map((it) => it.clientId)).toEqual(['a', 'b']);
+    expect(selectOwnedItems(queue, 'https://api.example.com|2').map((it) => it.clientId)).toEqual(['a', 'c']);
+    // The input queue is not modified.
+    expect(queue).toHaveLength(3);
   });
 });

@@ -141,6 +141,7 @@ export async function getQueue(): Promise<QueueItem[]> {
       ...(typeof entry.phonetic === 'string' && entry.phonetic ? { phonetic: entry.phonetic } : {}),
       ...(typeof entry.context === 'string' && entry.context ? { context: entry.context } : {}),
       ...(typeof entry.sourceUrl === 'string' && entry.sourceUrl ? { sourceUrl: entry.sourceUrl } : {}),
+      ...(typeof entry.owner === 'string' && entry.owner ? { owner: entry.owner } : {}),
     });
   }
   return items;
@@ -205,6 +206,8 @@ function normalizeStoredPassage(value: unknown): PassageQueueItem | null {
     segments,
     collectWords: raw.collectWords !== false,
     capturedAt: typeof raw.capturedAt === 'string' ? raw.capturedAt : new Date(0).toISOString(),
+    // 归属账号只保存在本地；读取时必须保留，否则保存时记录的 owner 会在下一次读取后丢失。
+    ...(typeof raw.owner === 'string' && raw.owner ? { owner: raw.owner } : {}),
   };
 }
 

@@ -592,4 +592,36 @@ describe('splitLongText', () => {
     for (const chunk of seen) expect(chunk.length).toBeLessThanOrEqual(2000);
     expect(result.text.split('\n')).toHaveLength(seen.length);
   });
+
+  it('times out a hanging provider and falls back to the next one', async () => {
+    const hanging: ProviderFn = (req) =>
+      new Promise<string>((_resolve, reject) => {
+        req.signal?.addEventListener('abort', () =>
+          reject(new ProviderError('ABORTED', '翻译已取消', { provider: 'bing' })),
+        );
+      });
+    const result = await translateText(
+      { text: 'Hello world.', to: 'zh-Hans' },
+      {
+        providers: { bing: hanging, chrome: async () => '你好，世界。' },
+        providerTimeoutMs: 20,
+      },
+    );
+    expect(result.text).toBe('你好，世界。');
+    expect(result.provider).toBe('chrome');
+  });
+
+  it('does not fall back when the caller cancels', async () => {
+    const hanging: ProviderFn = () => new Promise<string>(() => undefined);
+    const controller = new AbortController();
+    const pending = translateText(
+      { text: 'Hello world.', to: 'zh-Hans', signal: controller.signal },
+      {
+        providers: { bing: hanging, chrome: async () => '不应被调用' },
+        providerTimeoutMs: 20,
+      },
+    );
+    controller.abort();
+    await expect(pending).rejects.toMatchObject({ code: 'ABORTED' });
+  });
 });

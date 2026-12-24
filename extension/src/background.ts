@@ -12,8 +12,10 @@ import {
   isServerConfigured,
   isValidServerUrl,
   normalizeServerUrl,
+  ownerKey,
 } from './shared/constants';
 import { shouldSyncAutoSave } from './shared/autoSave';
+import { CircuitBreaker } from './shared/circuit';
 import {
   createAutoPassageQueueItem,
   createPassageQueueItem,
@@ -33,6 +35,7 @@ import {
   isRejectedItemError,
   removeByClientIds,
   retryBatchItemByItem,
+  selectOwnedItems,
   takeBatch,
 } from './shared/queue';
 import * as store from './shared/storage';
@@ -51,6 +54,8 @@ import { ProviderError, isBackgroundMessage } from './shared/types';
 import type {
   ApplyUpdateData,
   AuthResponse,
+  AuthState,
+  ChangePasswordResult,
   LoginResult,
   Message,
   PagePassagePayload,
@@ -187,9 +192,15 @@ async function sendToContent<T>(tabId: number, message: Message): Promise<Result
 // 翻译
 // ---------------------------------------------------------------------------
 
+/**
+ * 必应熔断器：service worker 存活期间由所有翻译请求共享。
+ * 必应限流/宕机时每个段落不再重复请求并重拉翻译页，连续失败后快速失败并回退到后续翻译源。
+ */
+const bingBreaker = new CircuitBreaker({ label: '必应翻译', providerId: 'bing' });
+
 function createProviders(tabId: number | null): Partial<Record<ProviderId, ProviderFn>> {
   return {
-    bing: bingProvider(),
+    bing: bingBreaker.guard(bingProvider()),
     baiduDict: baiduDictProvider(),
     mymemory: mymemoryProvider(),
     chrome: async (req) => {
@@ -273,13 +284,18 @@ async function handleSaveWord(input: SaveWordInput, fallbackSourceUrl?: string):
   const word = (input.word ?? '').trim().slice(0, 200);
   if (!word) return fail('INVALID_WORD', '单词不能为空');
 
-  const item = createQueueItem({
-    word,
-    translation: (input.translation ?? '').trim().slice(0, 2000),
-    context: input.context?.trim().slice(0, 1000),
-    sourceUrl: (input.sourceUrl ?? fallbackSourceUrl ?? '').trim() || undefined,
-    phonetic: input.phonetic?.trim().slice(0, 100),
-  });
+  // 保存时已登录：记录归属账号。切换账号/服务器后，属于其他账号的待同步条目不再上传。
+  const [auth, settings] = await Promise.all([store.getAuth(), store.getSettings()]);
+  const item = createQueueItem(
+    {
+      word,
+      translation: (input.translation ?? '').trim().slice(0, 2000),
+      context: input.context?.trim().slice(0, 1000),
+      sourceUrl: (input.sourceUrl ?? fallbackSourceUrl ?? '').trim() || undefined,
+      phonetic: input.phonetic?.trim().slice(0, 100),
+    },
+    { owner: queueOwner(settings.serverUrl, auth) },
+  );
 
   const meta = await store.updateQueue((queue) => {
     const result = enqueueWord(queue, item);
@@ -289,7 +305,6 @@ async function handleSaveWord(input: SaveWordInput, fallbackSourceUrl?: string):
     };
   });
 
-  const auth = await store.getAuth();
   let synced = false;
   let loginRequired = false;
   if (auth?.token) {
@@ -319,6 +334,15 @@ function isAuthError(error: unknown): boolean {
     error instanceof ApiError &&
     (error.status === 401 || error.code === 'UNAUTHORIZED' || error.code === 'INVALID_CREDENTIALS')
   );
+}
+
+/**
+ * 当前登录账号的队列归属键。未登录时不标记（条目保留在本地，由之后登录的账号认领）；
+ * 用户 id 未知（旧版本保存的登录态）时同样不标记，避免之后重新登录被误判为其他账号。
+ */
+function queueOwner(serverUrl: string, auth: AuthState | null): string | undefined {
+  if (!auth?.token || auth.userId <= 0) return undefined;
+  return ownerKey(serverUrl, auth.userId);
 }
 
 /** 一批单词同步后的处理结果：需出队的 clientId、其中已同步的条数，以及是否有条目未被确认。 */
@@ -371,18 +395,23 @@ async function syncWordBatch(serverUrl: string, token: string, batch: readonly Q
   }
 }
 
-/** 同步单词队列：每次取队首 ≤100 条 POST /wordbook/sync，200 按 items 出队。 */
+/**
+ * 同步单词队列：每次取队首 ≤100 条 POST /wordbook/sync，200 按 items 出队。
+ * 只发送属于当前账号（owner）或没有归属的条目；其他账号的条目保留在队列中，不会被上传。
+ */
 async function syncWordQueue(
   serverUrl: string,
   token: string,
+  owner: string,
 ): Promise<{ synced: number; error: unknown }> {
   let synced = 0;
   try {
     // 上限保护：队列最多 2000 条，100 条/批 → 最多 20 轮；这里留足余量。
     for (let round = 0; round < 50; round += 1) {
-      const queue = await store.getQueue();
-      if (queue.length === 0) break;
-      const batch = takeBatch(queue, SYNC_BATCH_SIZE);
+      // 先过滤出当前账号的条目再取批次：其他账号的条目排在前面时不会堵住同步。
+      const owned = selectOwnedItems(await store.getQueue(), owner);
+      if (owned.length === 0) break;
+      const batch = takeBatch(owned, SYNC_BATCH_SIZE);
       const outcome = await syncWordBatch(serverUrl, token, batch);
       await store.updateQueue((current) => ({
         queue: removeByClientIds(current, outcome.removeIds),
@@ -467,18 +496,22 @@ async function syncPassageBatch(
   }
 }
 
-/** 同步句子/整篇文章队列：每次取队首 ≤20 条 POST /passages/sync，并收集分析摘要。 */
+/**
+ * 同步句子/整篇文章队列：每次取队首 ≤20 条 POST /passages/sync，并收集分析摘要。
+ * 与单词队列一样，只发送当前账号（owner）或没有归属的条目。
+ */
 async function syncPassageQueue(
   serverUrl: string,
   token: string,
+  owner: string,
 ): Promise<{ synced: number; summaries: PassageSummary[]; error: unknown }> {
   let synced = 0;
   const summaries: PassageSummary[] = [];
   try {
     for (let round = 0; round < 50; round += 1) {
-      const queue = await store.getPassageQueue();
-      if (queue.length === 0) break;
-      const batch = takePassageBatch(queue, PASSAGE_SYNC_BATCH_SIZE);
+      const owned = selectOwnedItems(await store.getPassageQueue(), owner);
+      if (owned.length === 0) break;
+      const batch = takePassageBatch(owned, PASSAGE_SYNC_BATCH_SIZE);
       const outcome = await syncPassageBatch(serverUrl, token, batch);
       await store.updatePassageQueue((current) => ({
         queue: removePassageByClientIds(current, outcome.removeIds),
@@ -515,11 +548,13 @@ async function syncNowInternal(): Promise<Result<SyncNowResult>> {
     return fail('NEED_LOGIN', '尚未登录，内容已保存在本地队列');
   }
 
-  const wordResult = await syncWordQueue(settings.serverUrl, auth.token);
+  // 当前账号的归属键：队列中属于其他账号的条目不会被上传。
+  const owner = ownerKey(settings.serverUrl, auth.userId);
+  const wordResult = await syncWordQueue(settings.serverUrl, auth.token, owner);
   // 401 时句子/文章同步也必然失败，不再重复请求。
   const passageResult = isAuthError(wordResult.error)
     ? { synced: 0, summaries: [] as PassageSummary[], error: null }
-    : await syncPassageQueue(settings.serverUrl, auth.token);
+    : await syncPassageQueue(settings.serverUrl, auth.token, owner);
 
   const error = wordResult.error ?? passageResult.error;
   if (error) {
@@ -569,16 +604,19 @@ async function handleSavePassage(
   const normalized = normalizePassageInput(input, fallbackSourceUrl);
   if (!normalized.ok) return fail(normalized.error.code, normalized.error.message);
 
+  // 保存时已登录：记录归属账号，切换账号/服务器后不再上传到其他账号。
+  const [settings, auth] = await Promise.all([store.getSettings(), store.getAuth()]);
+  const owner = queueOwner(settings.serverUrl, auth);
   let item: PassageQueueItem;
   if (input.auto) {
     try {
-      item = await createAutoPassageQueueItem(normalized.value);
+      item = await createAutoPassageQueueItem(normalized.value, { owner });
     } catch {
       // 极端情况下（无 crypto.subtle）退回随机 clientId，至少不丢内容。
-      item = createPassageQueueItem(normalized.value);
+      item = createPassageQueueItem(normalized.value, { owner });
     }
   } else {
-    item = createPassageQueueItem(normalized.value);
+    item = createPassageQueueItem(normalized.value, { owner });
   }
   const meta = await store.updatePassageQueue((queue) => {
     const result = enqueuePassage(queue, item);
@@ -588,9 +626,7 @@ async function handleSavePassage(
     };
   });
 
-  const settings = await store.getSettings();
   const configured = isServerConfigured(settings.serverUrl);
-  const auth = await store.getAuth();
   let synced = false;
   let loginRequired = false;
   let analysis: PassageSummary | null = null;
@@ -683,10 +719,16 @@ async function handleAuth(
     await store.saveSettings({ serverUrl });
     await ensureAlarm();
 
-    const pendingBefore = (await store.getQueue()).length;
+    const pendingWords = await store.getQueue();
+    const pendingBefore = pendingWords.length;
     let warning: string | undefined;
     if (previous?.username && previous.username !== effectiveUsername && pendingBefore > 0) {
-      warning = `检测到账号切换，本地仍有 ${pendingBefore} 条待同步单词，它们将同步到新账号`;
+      // 待同步条目记录了归属账号：属于其他账号的条目保留在本地，不会同步到新账号。
+      const foreign = pendingBefore - selectOwnedItems(pendingWords, ownerKey(serverUrl, response.user.id)).length;
+      warning =
+        foreign > 0
+          ? `检测到账号切换，本地仍有 ${pendingBefore} 条待同步单词，其中 ${foreign} 条属于其他账号、已保留在本地（切回原账号后才会同步），其余将同步到新账号`
+          : `检测到账号切换，本地仍有 ${pendingBefore} 条待同步单词，它们将同步到新账号`;
     }
 
     // 登录成功后立即尝试同步（不阻塞登录响应）。
@@ -698,6 +740,40 @@ async function handleAuth(
       serverUrl,
       ...(warning ? { warning } : {}),
     });
+  } catch (error) {
+    if (error instanceof ApiError) return fail(error.code, error.message);
+    return fail('AUTH_FAILED', `请求失败：${errorMessage(error)}`);
+  }
+}
+
+/**
+ * 修改密码（v0.4.2）：POST /auth/change-password，需要当前 token。
+ * 成功后服务端返回新 token（旧 token 立即失效），必须立即保存新的登录态；
+ * 当前密码错误时服务端返回 400 INVALID_CURRENT_PASSWORD，这里原样返回 code 与 message。
+ */
+async function handleChangePassword(
+  currentPasswordInput: string,
+  newPasswordInput: string,
+): Promise<Result<ChangePasswordResult>> {
+  // 消息来自页面，运行时仍需校验类型。
+  const currentPassword = typeof currentPasswordInput === 'string' ? currentPasswordInput : '';
+  const newPassword = typeof newPasswordInput === 'string' ? newPasswordInput : '';
+  if (newPassword.length < 8 || newPassword.length > 128) {
+    return fail('INVALID_PASSWORD', '新密码长度需为 8–128 位');
+  }
+  const auth = await store.getAuth();
+  if (!auth?.token) return fail('NEED_LOGIN', '请先登录后再修改密码');
+  const settings = await store.getSettings();
+  try {
+    const response = await api.changePassword(settings.serverUrl, auth.token, currentPassword, newPassword);
+    const username = response.user.username || auth.username;
+    await store.setAuth({
+      token: response.token,
+      username,
+      userId: response.user.id,
+      loginAt: nowIso(),
+    });
+    return ok({ username });
   } catch (error) {
     if (error instanceof ApiError) return fail(error.code, error.message);
     return fail('AUTH_FAILED', `请求失败：${errorMessage(error)}`);
@@ -949,6 +1025,8 @@ async function handleBackgroundMessage(
       return handleAuth('login', message);
     case 'register':
       return handleAuth('register', message);
+    case 'changePassword':
+      return handleChangePassword(message.currentPassword, message.newPassword);
     case 'logout': {
       await store.clearAuth();
       return ok({ loggedIn: false });

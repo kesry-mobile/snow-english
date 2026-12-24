@@ -109,6 +109,8 @@ export function normalizePassageInput(
 export interface CreatePassageQueueItemOptions {
   clientId?: string;
   capturedAt?: string;
+  /** 归属账号 ownerKey(serverUrl, userId)；缺省表示未标记归属（同单词队列）。 */
+  owner?: string;
 }
 
 /** 生成队列项；clientId 使用 crypto.randomUUID()，服务端据此幂等去重。 */
@@ -116,7 +118,7 @@ export function createPassageQueueItem(
   input: NormalizedPassageInput,
   options: CreatePassageQueueItemOptions = {},
 ): PassageQueueItem {
-  return {
+  const item: PassageQueueItem = {
     clientId: options.clientId ?? crypto.randomUUID(),
     kind: input.kind,
     title: input.title,
@@ -125,6 +127,8 @@ export function createPassageQueueItem(
     collectWords: input.collectWords,
     capturedAt: options.capturedAt ?? new Date().toISOString(),
   };
+  if (options.owner) item.owner = options.owner;
+  return item;
 }
 
 /** 自动保存 clientId 的 URL 归一化：去掉 #hash 与末尾 /。 */
@@ -178,9 +182,10 @@ export async function autoPassageClientId(
 /** 自动保存队列项：使用确定性 clientId（重复翻译同一句/同一篇得到同一 clientId）。 */
 export async function createAutoPassageQueueItem(
   input: NormalizedPassageInput,
+  options: Pick<CreatePassageQueueItemOptions, 'owner'> = {},
 ): Promise<PassageQueueItem> {
   const clientId = await autoPassageClientId(input.kind, input.sourceUrl, input.segments);
-  return createPassageQueueItem(input, { clientId });
+  return createPassageQueueItem(input, { clientId, owner: options.owner });
 }
 
 /** 内容去重键：同一页面上相同 kind + 原文文本的整句/整篇只保留一条待同步记录。 */

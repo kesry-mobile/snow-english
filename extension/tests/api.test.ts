@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ApiError, apiBase, healthz, login, register, syncWordbook } from '../src/shared/api';
+import { ApiError, apiBase, changePassword, healthz, login, register, syncWordbook } from '../src/shared/api';
 import type { FetchLike, QueueItem } from '../src/shared/types';
 
 function jsonResponse(body: unknown, status = 200): Response {
@@ -187,5 +187,41 @@ describe('api client', () => {
     await expect(
       login('https://api.example.com', 'alice', 'test-password-123', { fetchImpl }),
     ).rejects.toMatchObject({ code: 'BAD_RESPONSE' });
+  });
+});
+
+describe('changePassword', () => {
+  it('posts the passwords with the bearer token and returns the new auth', async () => {
+    let captured: { url: string; init?: RequestInit } | undefined;
+    const fetchImpl: FetchLike = async (url, init) => {
+      captured = { url, init };
+      return jsonResponse({ token: 'new-token', user: { id: 1, username: 'alice' } });
+    };
+
+    const result = await changePassword(
+      'https://api.example.com',
+      'old-token',
+      'current-pass-123',
+      'new-pass-1234',
+      { fetchImpl },
+    );
+
+    expect(result.token).toBe('new-token');
+    expect(result.user.username).toBe('alice');
+    expect(captured?.url).toBe('https://api.example.com/api/v1/auth/change-password');
+    expect((captured?.init?.headers as Record<string, string>).Authorization).toBe('Bearer old-token');
+    expect(JSON.parse(String(captured?.init?.body))).toEqual({
+      currentPassword: 'current-pass-123',
+      newPassword: 'new-pass-1234',
+    });
+  });
+
+  it('maps a wrong current password to ApiError(INVALID_CURRENT_PASSWORD) with status 400', async () => {
+    const fetchImpl: FetchLike = async () =>
+      jsonResponse({ error: { code: 'INVALID_CURRENT_PASSWORD', message: '当前密码不正确' } }, 400);
+
+    await expect(
+      changePassword('https://api.example.com', 'old-token', 'wrong-password', 'new-password-123', { fetchImpl }),
+    ).rejects.toMatchObject({ code: 'INVALID_CURRENT_PASSWORD', status: 400, message: '当前密码不正确' });
   });
 });

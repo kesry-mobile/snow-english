@@ -176,7 +176,8 @@ function ensureUi(): SnowUi {
   host.style.cssText =
     'all: initial !important; position: fixed !important; inset: 0 !important; width: 100vw !important; height: 100vh !important; z-index: 2147483647 !important; pointer-events: none !important; display: block !important;';
 
-  const shadow = host.attachShadow({ mode: 'open' });
+  // closed：页面脚本无法访问扩展的 Shadow DOM，也就无法程序化点击“译”按钮触发翻译与自动保存。
+  const shadow = host.attachShadow({ mode: 'closed' });
   // 优先使用 Constructable Stylesheet（不受页面 CSP 的 style-src 限制），失败时回退到 <style>。
   try {
     const sheet = new CSSStyleSheet();
@@ -625,6 +626,12 @@ async function autoSaveCardPassage(current: SnowUi, card: CardState, seq: number
   }
   card.autoSaveStatus = autoSaveStatusFromResult(result.data);
   showCardStatus(current, autoSaveStatusText(card.autoSaveStatus));
+  notifyDroppedQueuedItems(result.data.dropped);
+}
+
+/** 自动保存时本地队列已满、丢弃了更早的未同步内容：明确提示用户，而不是只显示“已暂存”。 */
+function notifyDroppedQueuedItems(dropped: number): void {
+  if (dropped > 0) showToast(`本地待同步队列已满，最早的 ${dropped} 条内容被丢弃，请登录并同步`);
 }
 
 async function copyCurrentTranslation(): Promise<void> {
@@ -744,6 +751,18 @@ function countTranslated(): number {
   return document.querySelectorAll('[data-snow-translated="1"]').length;
 }
 
+/**
+ * 移除孤儿译文节点：原段落已被页面删除或替换（SPA）时，其后的 .snow-trans-block 会残留。
+ * li/td/th 内部的译文节点父元素就是已翻译元素，予以保留。
+ */
+function removeOrphanTranslations(): void {
+  document.querySelectorAll('.snow-trans-block').forEach((node) => {
+    if (node.parentElement?.hasAttribute('data-snow-translated')) return;
+    const previous = node.previousElementSibling;
+    if (!(previous instanceof Element) || !previous.hasAttribute('data-snow-translated')) node.remove();
+  });
+}
+
 function hasBlockChild(element: Element): boolean {
   for (const child of Array.from(element.children)) {
     if (BLOCK_LEVEL_TAGS.has(child.tagName)) return true;
@@ -767,11 +786,42 @@ function extractBlockText(element: Element): string {
       parts.push(' ');
       return;
     }
-    if (child.getAttribute('data-snow-trans') === '1' || child.getAttribute('data-snow-root') === '1') return;
+    if (
+      child.getAttribute('data-snow-trans') === '1' ||
+      child.getAttribute('data-snow-root') === '1' ||
+      child.getAttribute('data-snow-orig-nodes') === '1'
+    ) {
+      return;
+    }
     for (const grandchild of Array.from(child.childNodes)) visit(grandchild);
   };
   for (const child of Array.from(element.childNodes)) visit(child);
   return normalizeText(parts.join(''));
+}
+
+/**
+ * 视觉上隐藏的元素不翻译（否则译文会以可见形式插入页面）：屏幕阅读器专用文本（1×1 像素）、
+ * 图片替换标题（负缩进 + 裁剪）、visibility:hidden、自身或祖先 opacity:0、带 aria-hidden="true"。
+ * hiddenAncestors 是一次收集过程共享的缓存，避免对每个候选元素重复向上计算样式。
+ */
+function isVisuallyHidden(element: HTMLElement, hiddenAncestors: WeakSet<Element>): boolean {
+  const rect = element.getBoundingClientRect();
+  if (rect.width < 2 || rect.height < 1) return true;
+  const style = getComputedStyle(element);
+  // visibility 会被继承：祖先隐藏且元素未显式改回 visible 时，计算值就是 hidden。
+  if (style.visibility !== 'visible') return true;
+  const textIndent = Number.parseFloat(style.textIndent);
+  if (style.overflow === 'hidden' && Number.isFinite(textIndent) && textIndent <= -100) return true;
+  // opacity 不会被继承：任一祖先为 0 时整个子树都不可见。
+  for (let node: HTMLElement | null = element; node && node !== document.documentElement; node = node.parentElement) {
+    if (node.getAttribute('aria-hidden') === 'true') return true;
+    if (hiddenAncestors.has(node)) return true;
+    if (getComputedStyle(node).opacity === '0') {
+      hiddenAncestors.add(node);
+      return true;
+    }
+  }
+  return false;
 }
 
 function isTranslatableText(text: string): boolean {
@@ -783,6 +833,7 @@ function isTranslatableText(text: string): boolean {
 function collectTranslatableBlocks(): Element[] {
   const blocks: Element[] = [];
   const candidates = document.querySelectorAll(BLOCK_SELECTOR);
+  const hiddenAncestors = new WeakSet<Element>();
   for (const element of Array.from(candidates)) {
     if (!(element instanceof HTMLElement)) continue;
     if (element.closest(SKIP_ANCESTOR_SELECTOR)) continue;
@@ -791,6 +842,7 @@ function collectTranslatableBlocks(): Element[] {
     const text = extractBlockText(element);
     if (!isTranslatableText(text)) continue;
     if (element.getClientRects().length === 0) continue;
+    if (isVisuallyHidden(element, hiddenAncestors)) continue;
     blocks.push(element);
   }
   return blocks;
@@ -818,11 +870,21 @@ function insertTranslation(
   element.setAttribute('data-snow-style', style);
   element.setAttribute('data-snow-trans-text', translation);
 
-  // 仅译文（v0.4.0）：用译文替换原文，原文 HTML 存入属性以便恢复。
+  // 仅译文（v0.4.0）：用译文替换原文；原始节点保存在元素内的隐藏容器中以便恢复。
   if (display === 'translationOnly' && canReplaceOriginal(element)) {
     element.setAttribute('data-snow-display', 'translationOnly');
-    element.setAttribute('data-snow-orig-html', element.innerHTML);
-    element.textContent = translation;
+    // 原始子节点整体移入隐藏容器（而不是序列化成 HTML）：恢复时原样移回，
+    // 节点上由页面脚本注册的事件监听器不会丢失。
+    const original = document.createElement('span');
+    original.setAttribute('data-snow-orig-nodes', '1');
+    original.hidden = true;
+    original.style.display = 'none';
+    while (element.firstChild) original.appendChild(element.firstChild);
+    element.appendChild(original);
+    const translated = document.createElement('span');
+    translated.setAttribute('data-snow-trans', '1');
+    translated.textContent = translation;
+    element.appendChild(translated);
     return;
   }
   element.setAttribute('data-snow-display', 'bilingual');
@@ -959,6 +1021,7 @@ async function runPageTranslation(blocks: Element[], run: PageRun): Promise<void
 }
 
 function currentPageState(): PageState {
+  removeOrphanTranslations();
   // 空闲时样式以当前设置为准（用户可能刚在设置页切换了 below/inline）。
   const style = lastPageState.state === 'idle' ? settings.bilingualStyle : lastPageState.style;
   const display = lastPageState.state === 'idle' ? settings.pageDisplay : lastPageState.display;
@@ -966,6 +1029,7 @@ function currentPageState(): PageState {
 }
 
 function broadcastProgress(state: PageTranslateState): void {
+  removeOrphanTranslations();
   const progress: PageProgress = {
     type: 'pageProgress',
     state,
@@ -1073,8 +1137,16 @@ function restorePageTranslations(options: { silent?: boolean } = {}): void {
     pageRun.finished = true;
     pageRun = null;
   }
-  // 仅译文节点：先用保存的原文 HTML 还原内容；双语节点只需移除插入的译文节点。
+  // 仅译文节点：把保存在元素内的原始子节点移回原位；
+  // 旧版本（序列化为 HTML）留下的状态仍按原方式还原。双语节点只需移除插入的译文节点。
   document.querySelectorAll('[data-snow-translated]').forEach((node) => {
+    const wrapper = node.querySelector(':scope > [data-snow-orig-nodes="1"]');
+    if (wrapper) {
+      while (wrapper.firstChild) node.insertBefore(wrapper.firstChild, wrapper);
+      wrapper.remove();
+      node.querySelectorAll(':scope > [data-snow-trans="1"]').forEach((translated) => translated.remove());
+      return;
+    }
     const origHtml = node.getAttribute('data-snow-orig-html');
     if (origHtml !== null) node.innerHTML = origHtml;
   });
@@ -1134,6 +1206,7 @@ async function autoSavePageArticle(): Promise<void> {
   const status: AutoSaveStatus = result.ok ? autoSaveStatusFromResult(result.data) : 'error';
   lastPageState = { ...lastPageState, autoSaveStatus: status };
   broadcastProgress(lastPageState.state);
+  if (result.ok) notifyDroppedQueuedItems(result.data.dropped);
 }
 
 // ---------------------------------------------------------------------------

@@ -52,6 +52,12 @@ export interface QueueItem {
   sourceUrl?: string;
   source: 'extension';
   capturedAt: string;
+  /**
+   * 归属账号：ownerKey(serverUrl, userId)。保存时已登录的条目会记录归属，
+   * 切换账号/服务器后不再上传到其他账号；旧版本或离线保存的条目没有此字段，
+   * 同步时由当前登录账号认领。仅用于本地队列，不会发送到服务端。
+   */
+  owner?: string;
 }
 
 export interface SaveWordInput {
@@ -231,6 +237,8 @@ export interface PassageQueueItem {
   segments: PassageSegment[];
   collectWords: boolean;
   capturedAt: string;
+  /** 归属账号（同 QueueItem.owner）：仅本地使用，不上传。 */
+  owner?: string;
 }
 
 export interface PassageGrammarHit {
@@ -310,6 +318,11 @@ export interface LoginResult {
   userId: number;
   serverUrl: string;
   warning?: string;
+}
+
+/** 修改密码成功：服务端已返回新 token（旧 token 立即失效），后台已保存新登录态。 */
+export interface ChangePasswordResult {
+  username: string;
 }
 
 /** 注册成功但账号等待管理员审核（服务端注册模式为 approval）：尚未登录。 */
@@ -444,6 +457,7 @@ export type Message =
   | { type: 'getStatus' }
   | { type: 'login'; username: string; password: string; serverUrl: string }
   | { type: 'register'; username: string; password: string; serverUrl: string }
+  | { type: 'changePassword'; currentPassword: string; newPassword: string }
   | { type: 'logout' }
   | { type: 'testServer'; serverUrl?: string }
   | { type: 'getSettings' }
@@ -481,6 +495,7 @@ const BACKGROUND_MESSAGE_TYPES: ReadonlySet<string> = new Set([
   'getStatus',
   'login',
   'register',
+  'changePassword',
   'logout',
   'testServer',
   'getSettings',
