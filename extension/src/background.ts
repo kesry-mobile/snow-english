@@ -203,7 +203,13 @@ function createProviders(tabId: number | null): Partial<Record<ProviderId, Provi
 }
 
 async function handleTranslate(
-  input: { text: string; from?: string; to?: string; provider?: ProviderSetting },
+  input: {
+    text: string;
+    from?: string;
+    to?: string;
+    provider?: ProviderSetting;
+    mode?: 'word' | 'text';
+  },
   tabId: number | null,
 ): Promise<Result<TranslateResponseData>> {
   const settings = await store.getSettings();
@@ -217,7 +223,7 @@ async function handleTranslate(
   const accessor = createMemoryCache(await store.getTranslateCache());
   try {
     const result = await translateText(
-      { text, from, to, provider: requested },
+      { text, from, to, provider: requested, mode: input.mode },
       { providers: createProviders(tabId), cache: accessor },
     );
     // 与 translate.ts 的缓存策略保持一致：过长文本/译文不写入缓存，避免挤占存储配额。

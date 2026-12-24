@@ -36,11 +36,15 @@ export interface ProviderRequest {
 
 export type ProviderFn = (req: ProviderRequest) => Promise<string>;
 
+export type TranslateMode = 'word' | 'text';
+
 export interface TranslateRequest {
   text: string;
   from?: string;
   to?: string;
   provider?: ProviderSetting;
+  /** word（默认）：单个英文单词可用词典多义；text：整页/整段按句子翻译，不使用词典词条。 */
+  mode?: TranslateMode;
   signal?: AbortSignal;
 }
 
@@ -92,8 +96,14 @@ export function isChineseTarget(to: string): boolean {
 }
 
 /** auto 模式的翻译源顺序：英文单词 → 中文走高精度词典链，其余保持通用链。 */
-export function autoProviderOrder(text: string, to: string): ProviderId[] {
-  if (isEnglishWord(text) && isChineseTarget(to)) return [...AUTO_WORD_PROVIDER_ORDER];
+export function autoProviderOrder(
+  text: string,
+  to: string,
+  mode: TranslateMode = 'word',
+): ProviderId[] {
+  if (mode !== 'text' && isEnglishWord(text) && isChineseTarget(to)) {
+    return [...AUTO_WORD_PROVIDER_ORDER];
+  }
   return [...AUTO_PROVIDER_ORDER];
 }
 
@@ -255,6 +265,10 @@ export async function translateText(req: TranslateRequest, deps: TranslateDeps):
   if (!raw) throw new ProviderError('EMPTY_TEXT', '没有可翻译的文本');
 
   const requested: ProviderSetting = req.provider ?? 'auto';
+  const mode: TranslateMode = req.mode ?? 'word';
+  // Whole-page/paragraph translation must never use the word dictionary chain,
+  // even if the user picked the dictionary provider explicitly.
+  const effectiveRequested: ProviderSetting = mode === 'text' && requested === 'baiduDict' ? 'auto' : requested;
   const to = req.to ?? DEFAULT_SETTINGS.targetLang;
   const from = req.from ?? 'auto';
   const cache = deps.cache;
@@ -302,8 +316,8 @@ export async function translateText(req: TranslateRequest, deps: TranslateDeps):
     }
   };
 
-  if (requested === 'auto') {
-    const [preferred, ...fallbacks] = autoProviderOrder(raw, to);
+  if (effectiveRequested === 'auto') {
+    const [preferred, ...fallbacks] = autoProviderOrder(raw, to, mode);
     if (preferred) {
       const cached = cachedResult(preferred);
       if (cached) return cached;
@@ -318,15 +332,15 @@ export async function translateText(req: TranslateRequest, deps: TranslateDeps):
       if (result) return result;
     }
   } else {
-    const cached = cachedResult(requested);
+    const cached = cachedResult(effectiveRequested);
     if (cached) return cached;
-    const result = await attempt(requested);
+    const result = await attempt(effectiveRequested);
     if (result) return result;
   }
 
   // 指定了具体翻译源时，保留该源的错误码（例如 Chrome 内置不可用 → PROVIDER_UNAVAILABLE）；
   // auto 模式全部失败时统一返回 ALL_PROVIDERS_FAILED，并在消息中列出每次尝试。
-  if (requested !== 'auto' && lastProviderError) {
+  if (effectiveRequested !== 'auto' && lastProviderError) {
     throw new ProviderError(
       lastProviderError.code,
       `翻译失败：${lastProviderError.message}`,

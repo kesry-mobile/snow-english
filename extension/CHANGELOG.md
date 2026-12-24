@@ -3,6 +3,18 @@
 All notable changes to the Snow English Chrome extension are documented here.
 Format based on [Keep a Changelog](https://keepachangelog.com/); versioning follows [SemVer](https://semver.org/).
 
+## [0.4.1] - 2026-12-24
+
+### Fixed
+
+- 整页/段落翻译不再使用单词词典模式：新增 `mode: 'text'` 翻译请求，整页翻译的每个块都按句子/短语翻译（必应 → Chrome → MyMemory），即使块内容只有一个英文单词（如 Overview、Features）也不会返回 `n. 概观；总的看法…` 这类带词性的词典释义。
+- 即使设置里显式选择「百度词典」，整页翻译也会改用句子翻译链，避免整页出现词性/多义项；划词翻译和快速翻译仍保留单词词典模式。
+- 整页翻译的缓存按实际 provider 存储，旧的词典结果不会命中新的句子翻译；`autoProviderOrder` 支持 `text` 模式并新增单元测试。
+
+### Changed
+
+- 版本提升到 0.4.1（`manifest.json` / `package.json` / 设置页与弹窗版本号）。
+
 ## [0.4.0] - 2026-12-24
 
 ### Added

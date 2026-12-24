@@ -8,7 +8,7 @@ import type {
 } from './types';
 
 /** 扩展版本号需与 manifest.json / package.json 保持一致（CI 会校验后两者）。 */
-export const EXTENSION_VERSION = '0.4.0';
+export const EXTENSION_VERSION = '0.4.1';
 
 export const STORAGE_KEYS = {
   settings: 'settings',

@@ -401,7 +401,15 @@ export interface TranslatePagePayload {
 // ---------------------------------------------------------------------------
 
 export type Message =
-  | { type: 'translate'; text: string; from?: string; to?: string; provider?: ProviderSetting }
+  | {
+      type: 'translate';
+      text: string;
+      from?: string;
+      to?: string;
+      provider?: ProviderSetting;
+      /** word：词典模式（默认）；text：整页/整段句子翻译，不返回词典词条。 */
+      mode?: 'word' | 'text';
+    }
   | { type: 'translatePage'; tabId?: number; force?: boolean; display?: PageDisplay }
   | { type: 'pageState'; tabId?: number }
   | { type: 'stopPage'; tabId?: number }

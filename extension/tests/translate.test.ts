@@ -209,6 +209,64 @@ describe('word translation provider order', () => {
       'chrome',
       'mymemory',
     ]);
+    // 整页/段落文本模式：即使是单个英文单词也不走词典链。
+    expect(autoProviderOrder('Overview', 'zh-Hans', 'text')).toEqual([
+      'bing',
+      'chrome',
+      'mymemory',
+    ]);
+  });
+
+  it('page text mode never uses the dictionary provider for a single word', async () => {
+    const calls: ProviderId[] = [];
+    const baiduDict = vi.fn<ProviderFn>(async () => 'n. 概观；总的看法');
+    const result = await translateText(
+      { text: 'Overview', to: 'zh-Hans', mode: 'text' },
+      {
+        providers: {
+          baiduDict,
+          bing: async () => {
+            calls.push('bing');
+            return '概述';
+          },
+          chrome: async () => {
+            calls.push('chrome');
+            return 'Chrome 概述';
+          },
+          mymemory: async () => {
+            calls.push('mymemory');
+            return '和概述';
+          },
+        },
+      },
+    );
+
+    expect(result.text).toBe('概述');
+    expect(result.provider).toBe('bing');
+    expect(calls).toEqual(['bing']);
+    expect(baiduDict).not.toHaveBeenCalled();
+  });
+
+  it('page text mode overrides an explicitly selected dictionary provider', async () => {
+    const calls: ProviderId[] = [];
+    const baiduDict = vi.fn<ProviderFn>(async () => 'n. 概观；总的看法');
+    const result = await translateText(
+      { text: 'Overview', to: 'zh-Hans', mode: 'text', provider: 'baiduDict' },
+      {
+        providers: {
+          baiduDict,
+          bing: async () => {
+            calls.push('bing');
+            return '概述';
+          },
+        },
+      },
+    );
+
+    expect(result.text).toBe('概述');
+    expect(result.provider).toBe('bing');
+    expect(calls).toEqual(['bing']);
+    expect(baiduDict).not.toHaveBeenCalled();
   });
 
   it('uses baiduDict first for a single English word → Chinese and never calls MyMemory', async () => {

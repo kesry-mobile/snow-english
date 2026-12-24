@@ -875,6 +875,8 @@ async function runPageTranslation(blocks: Element[], run: PageRun): Promise<void
         text,
         from: 'auto',
         to: settings.targetLang,
+        // 整页/段落翻译按句子翻译，不使用单词词典词条（避免出现 n./v. 等词性释义）。
+        mode: 'text',
       });
       if (!result.ok) throw new Error(result.error.message);
       return result.data.text;
