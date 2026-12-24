@@ -35,6 +35,8 @@
 
 ```bash
 # 使用镜像（推荐）
+# 数据目录需要可被容器内的非 root 用户（uid 65532）写入：先创建并授权，或改用命名卷 -v snow-data:/data
+install -d -o 65532 -g 65532 /srv/snow-english/data
 docker run -d --name snow-server -p 8080:8080 \
   -e SNOW_JWT_SECRET='change-me-to-a-long-random-string' \
   -v /srv/snow-english/data:/data \

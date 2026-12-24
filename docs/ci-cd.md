@@ -97,6 +97,8 @@ concurrency:
 
 ```bash
 docker pull ghcr.io/kesry-mobile/snow-english-server:latest
+# 数据目录需可被容器内的非 root 用户（uid 65532）写入：先创建并授权，或改用命名卷 -v snow-data:/data
+install -d -o 65532 -g 65532 /srv/snow-english/data
 docker run -d --name snow-server -p 8080:8080 \
   -e SNOW_JWT_SECRET='<随机长字符串>' \
   -e SNOW_CORS_ORIGINS='*' \
