@@ -622,3 +622,127 @@ func TestSinceIncrementalFilters(t *testing.T) {
 		t.Fatalf("words since filter returned %+v", words.Items)
 	}
 }
+
+// TestCheckinsFollowClientTimezone sends check-ins dated with the client's
+// local calendar together with X-Timezone-Offset. The offset is picked so that
+// the client's date differs from the UTC date while the test runs: east of
+// UTC the local date is ahead after 12:00 UTC, west of UTC it lags behind
+// before 12:00 UTC.
+func TestCheckinsFollowClientTimezone(t *testing.T) {
+	env := newTestEnv(t, nil)
+	auth := env.register("alice", "Alice")
+
+	offset := 720
+	if time.Now().UTC().Hour() < 12 {
+		offset = -720
+	}
+	zone := time.FixedZone("", offset*60)
+	local := time.Now().In(zone)
+	localToday := local.Format(model.DateLayout)
+	localYesterday := local.AddDate(0, 0, -1).Format(model.DateLayout)
+	utcToday := time.Now().UTC().Format(model.DateLayout)
+	if localToday == utcToday {
+		t.Fatalf("test setup: local date %s must differ from the UTC date %s", localToday, utcToday)
+	}
+	withZone := map[string]string{"X-Timezone-Offset": strconv.Itoa(offset)}
+
+	type checkinResult struct {
+		Checkin model.Checkin `json:"checkin"`
+		Streak  int           `json:"streak"`
+	}
+
+	// A check-in for the client's local today counts as today right away.
+	resp := env.doHeaders(http.MethodPost, "/api/v1/checkins", withZone, map[string]any{
+		"date": localToday, "learnedCount": 10, "reviewedCount": 15, "correctCount": 22, "wrongCount": 3, "durationSec": 600,
+	})
+	assertStatus(t, resp, http.StatusOK)
+	result := decodeBody[checkinResult](t, resp.body)
+	if result.Checkin.Date != localToday || !result.Checkin.GoalMet || result.Streak != 1 {
+		t.Fatalf("check-in for the local today %s = %+v, want streak 1", localToday, result)
+	}
+
+	// Yesterday's local check-in extends the streak.
+	resp = env.doHeaders(http.MethodPost, "/api/v1/checkins", withZone, map[string]any{
+		"date": localYesterday, "learnedCount": 5,
+	})
+	assertStatus(t, resp, http.StatusOK)
+	if result = decodeBody[checkinResult](t, resp.body); result.Streak != 2 {
+		t.Fatalf("streak after yesterday's check-in = %d, want 2", result.Streak)
+	}
+
+	// GET /checkins and GET /me follow the same calendar.
+	resp = env.doHeaders(http.MethodGet, "/api/v1/checkins", withZone, nil)
+	assertStatus(t, resp, http.StatusOK)
+	if listed := decodeBody[struct {
+		Streak int `json:"streak"`
+	}](t, resp.body); listed.Streak != 2 {
+		t.Fatalf("GET /checkins streak = %d, want 2", listed.Streak)
+	}
+	resp = env.doHeaders(http.MethodGet, "/api/v1/me", withZone, nil)
+	assertStatus(t, resp, http.StatusOK)
+	if me := decodeBody[struct {
+		Stats struct {
+			Streak int `json:"streak"`
+		} `json:"stats"`
+	}](t, resp.body); me.Stats.Streak != 2 {
+		t.Fatalf("GET /me streak = %d, want 2", me.Stats.Streak)
+	}
+
+	// The summary reports today and the last-7-days window in the client's
+	// calendar.
+	resp = env.doHeaders(http.MethodGet, "/api/v1/stats/summary", withZone, nil)
+	assertStatus(t, resp, http.StatusOK)
+	summary := decodeBody[model.StatsSummary](t, resp.body)
+	if summary.Streak != 2 || summary.LongestStreak != 2 {
+		t.Fatalf("summary streak/longest = %d/%d, want 2/2", summary.Streak, summary.LongestStreak)
+	}
+	if summary.Today.Learned != 10 || summary.Today.Reviewed != 15 || summary.Today.DurationSec != 600 || !summary.Today.GoalMet {
+		t.Fatalf("summary today = %+v, want the check-in for %s", summary.Today, localToday)
+	}
+	if len(summary.Last7Days) != 7 || summary.Last7Days[6].Date != localToday || summary.Last7Days[5].Date != localYesterday {
+		t.Fatalf("last7Days must end at %s: %+v", localToday, summary.Last7Days)
+	}
+	if summary.Last7Days[5].Learned != 5 || summary.Last7Days[4].Learned != 0 {
+		t.Fatalf("last7Days entries are wrong: %+v", summary.Last7Days)
+	}
+
+	// The header accepts the documented range and ignores anything else.
+	for _, minutes := range []int{-720, 840} {
+		headers := map[string]string{"X-Timezone-Offset": strconv.Itoa(minutes)}
+		want := time.Now().In(time.FixedZone("", minutes*60)).Format(model.DateLayout)
+		resp = env.doHeaders(http.MethodGet, "/api/v1/stats/summary", headers, nil)
+		assertStatus(t, resp, http.StatusOK)
+		if got := decodeBody[model.StatsSummary](t, resp.body).Last7Days[6].Date; got != want {
+			t.Fatalf("X-Timezone-Offset %d: last7Days ends at %s, want %s", minutes, got, want)
+		}
+	}
+	for _, raw := range []string{"", "abc", "12.5", "900", "-800"} {
+		headers := map[string]string{}
+		if raw != "" {
+			headers["X-Timezone-Offset"] = raw
+		}
+		resp = env.doHeaders(http.MethodGet, "/api/v1/stats/summary", headers, nil)
+		assertStatus(t, resp, http.StatusOK)
+		if got := decodeBody[model.StatsSummary](t, resp.body).Last7Days[6].Date; got != utcToday {
+			t.Fatalf("X-Timezone-Offset %q: last7Days ends at %s, want the UTC date %s", raw, got, utcToday)
+		}
+	}
+
+	// Without the header the server evaluates the check-ins against the UTC
+	// calendar, which is what used to hide the local-today check-in.
+	resp = env.do(http.MethodGet, "/api/v1/stats/summary", auth.Token, nil)
+	assertStatus(t, resp, http.StatusOK)
+	summary = decodeBody[model.StatsSummary](t, resp.body)
+	if summary.Last7Days[6].Date != utcToday || summary.Streak != 1 {
+		t.Fatalf("UTC summary = today %s streak %d, want %s and 1", summary.Last7Days[6].Date, summary.Streak, utcToday)
+	}
+	// When the local date is ahead, the UTC "today" is the local yesterday
+	// (learned 5); when it lags behind, the UTC "today" has no check-in.
+	wantToday := 0
+	if utcToday == localYesterday {
+		wantToday = 5
+	}
+	if summary.Today.Learned != wantToday {
+		t.Fatalf("UTC summary today = %+v, want learned %d", summary.Today, wantToday)
+	}
+}

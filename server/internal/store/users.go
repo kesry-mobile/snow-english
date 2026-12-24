@@ -9,11 +9,11 @@ import (
 	"github.com/kesry-mobile/snow-english/server/internal/model"
 )
 
-const userColumns = `id, username, password_hash, display_name, role, status, daily_goal, created_at, updated_at`
+const userColumns = `id, username, password_hash, display_name, role, status, daily_goal, created_at, updated_at, COALESCE(token_version, 0)`
 
 func scanUser(sc interface{ Scan(...any) error }) (model.User, error) {
 	var u model.User
-	err := sc.Scan(&u.ID, &u.Username, &u.PasswordHash, &u.DisplayName, &u.Role, &u.Status, &u.DailyGoal, &u.CreatedAt, &u.UpdatedAt)
+	err := sc.Scan(&u.ID, &u.Username, &u.PasswordHash, &u.DisplayName, &u.Role, &u.Status, &u.DailyGoal, &u.CreatedAt, &u.UpdatedAt, &u.TokenVersion)
 	return u, err
 }
 
@@ -71,6 +71,26 @@ func (s *Store) UpdateUser(ctx context.Context, id int64, displayName *string, d
 		return model.User{}, fmt.Errorf("update user: %w", err)
 	}
 	return u, nil
+}
+
+// UpdateUserPassword replaces a user's password hash and invalidates every
+// token issued before the change by advancing token_version in the same
+// statement. It returns the updated user.
+func (s *Store) UpdateUserPassword(ctx context.Context, id int64, passwordHash string) (model.User, error) {
+	res, err := s.db.ExecContext(ctx,
+		`UPDATE users SET password_hash = ?, token_version = token_version + 1, updated_at = ? WHERE id = ?`,
+		passwordHash, model.Now(), id)
+	if err != nil {
+		return model.User{}, fmt.Errorf("update user password: %w", err)
+	}
+	affected, err := res.RowsAffected()
+	if err != nil {
+		return model.User{}, fmt.Errorf("update user password rows: %w", err)
+	}
+	if affected == 0 {
+		return model.User{}, ErrNotFound
+	}
+	return s.GetUserByID(ctx, id)
 }
 
 // UserCount returns the total number of registered users.

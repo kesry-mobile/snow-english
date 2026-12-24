@@ -177,8 +177,10 @@ func (s *Server) limitBody(next http.Handler) http.Handler {
 }
 
 // requireAuth validates the Bearer JWT, loads the user and rejects accounts
-// that are pending approval or disabled. Both the user id and the user are
-// stored in the request context.
+// that are pending approval or disabled. Tokens issued before the user's last
+// password change (their "ver" claim differs from users.token_version) are
+// rejected as well. Both the user id and the user are stored in the request
+// context.
 func (s *Server) requireAuth(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		header := r.Header.Get("Authorization")
@@ -188,7 +190,7 @@ func (s *Server) requireAuth(next http.HandlerFunc) http.HandlerFunc {
 			return
 		}
 		token := strings.TrimSpace(header[len(prefix):])
-		userID, err := auth.ParseToken([]byte(s.cfg.JWTSecret), token)
+		userID, tokenVersion, err := auth.ParseToken([]byte(s.cfg.JWTSecret), token)
 		if err != nil {
 			writeError(w, http.StatusUnauthorized, codeUnauthorized, "缺少或无效的访问令牌")
 			return
@@ -200,6 +202,10 @@ func (s *Server) requireAuth(next http.HandlerFunc) http.HandlerFunc {
 		}
 		if err != nil {
 			s.internalError(w, r, err)
+			return
+		}
+		if !auth.ValidTokenVersion(tokenVersion, user.TokenVersion) {
+			writeError(w, http.StatusUnauthorized, codeUnauthorized, "缺少或无效的访问令牌")
 			return
 		}
 		switch user.Status {
@@ -305,12 +311,30 @@ func (l *rateLimiter) cleanup(now time.Time) {
 
 // clientIP extracts the peer IP from RemoteAddr. Forwarded headers are
 // deliberately ignored so clients cannot spoof the rate-limit key.
+//
+// IPv4 addresses are used as they are. IPv6 addresses that are not link-local
+// are reduced to their /64 prefix ("2001:db8:1:2::/64"): a customer is
+// typically allocated a whole /64 and can rotate the interface identifier at
+// will, so keying on the full address would let them dodge the login rate
+// limit with a fresh address for every request. Link-local addresses
+// (fe80::/10) are kept whole because hosts on one link share the prefix but
+// are different machines.
 func clientIP(r *http.Request) string {
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
 		return r.RemoteAddr
 	}
-	return host
+	ip := net.ParseIP(host)
+	if ip == nil {
+		return host
+	}
+	if v4 := ip.To4(); v4 != nil {
+		return v4.String()
+	}
+	if ip.IsLinkLocalUnicast() {
+		return host
+	}
+	return ip.Mask(net.CIDRMask(64, 128)).String() + "/64"
 }
 
 func validRequestID(id string) bool {

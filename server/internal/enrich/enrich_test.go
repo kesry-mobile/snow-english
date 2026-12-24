@@ -1,9 +1,13 @@
 package enrich_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"log/slog"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -395,4 +399,127 @@ func TestWorkerCloseCancelsInFlightLookups(t *testing.T) {
 	worker.Enqueue("zephyr")
 	// Close is idempotent.
 	worker.Close()
+}
+
+// TestWorkerHourlyLookupBudget proves that the worker stops performing
+// dictionary lookups once the hourly budget is spent, keeps serving cached
+// translations, warns once per window and resumes in the next window.
+func TestWorkerHourlyLookupBudget(t *testing.T) {
+	st := newEnrichStore(t)
+	ctx := context.Background()
+	alice := createUser(t, st, "alice")
+	addWordbook(t, st, alice.ID,
+		model.WordbookInput{ClientID: "c1", Word: "one", Source: "extension"},
+		model.WordbookInput{ClientID: "c2", Word: "two", Source: "extension"},
+		model.WordbookInput{ClientID: "c3", Word: "three", Source: "extension"},
+		model.WordbookInput{ClientID: "c4", Word: "cached", Source: "extension"},
+	)
+	// "cached" has a cached translation and therefore never needs a lookup.
+	if err := st.UpsertTranslation(ctx, store.Translation{
+		Word: "cached", Translation: "adj. 已缓存", Source: dict.SourceYoudao, UpdatedAt: t1,
+	}); err != nil {
+		t.Fatalf("UpsertTranslation: %v", err)
+	}
+
+	var logs bytes.Buffer
+	var clockMu sync.Mutex
+	current := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	advance := func(d time.Duration) {
+		clockMu.Lock()
+		current = current.Add(d)
+		clockMu.Unlock()
+	}
+	mock := &mockLookup{fn: func(ctx context.Context, word string) (dict.Result, error) {
+		return dict.Result{Translation: "n. " + word, Source: dict.SourceYoudao}, nil
+	}}
+	worker := enrich.New(enrich.Options{
+		Store: st, Lookup: mock.lookup, Workers: 1, LookupBudget: 2,
+		Logger: slog.New(slog.NewTextHandler(&logs, nil)),
+		Now: func() time.Time {
+			clockMu.Lock()
+			defer clockMu.Unlock()
+			return current
+		},
+	})
+	worker.Start()
+	defer worker.Close()
+
+	worker.Enqueue("one", "two", "three", "cached")
+	waitFor(t, 3*time.Second, func() bool {
+		items := wordbookByWord(t, st, alice.ID)
+		return items["one"].Translation != "" && items["two"].Translation != "" && items["cached"].Translation != ""
+	}, "the budgeted and cached words to be filled")
+	time.Sleep(50 * time.Millisecond)
+
+	// The two lookups spent the budget; the third word was left alone while
+	// the cached one was still filled without a lookup.
+	items := wordbookByWord(t, st, alice.ID)
+	if items["one"].Translation != "n. one" || items["two"].Translation != "n. two" {
+		t.Fatalf("budgeted words = %+v / %+v", items["one"], items["two"])
+	}
+	if items["cached"].Translation != "adj. 已缓存" {
+		t.Fatalf("cached word was not filled: %+v", items["cached"])
+	}
+	if items["three"].Translation != "" {
+		t.Fatalf("word was enriched although the budget was exhausted: %+v", items["three"])
+	}
+	if got := mock.count("three") + mock.count("cached"); got != 0 {
+		t.Fatalf("unexpected lookups: three=%d cached=%d", mock.count("three"), mock.count("cached"))
+	}
+	if got := mock.count("one") + mock.count("two"); got != 2 {
+		t.Fatalf("lookups = %d, want exactly the budget of 2", got)
+	}
+	if n := strings.Count(logs.String(), "budget exhausted"); n != 1 {
+		t.Fatalf("budget warnings = %d, want exactly one for the window; logs:\n%s", n, logs.String())
+	}
+
+	// Re-enqueueing inside the same window does not trigger a lookup or a
+	// second warning.
+	worker.Enqueue("three")
+	time.Sleep(50 * time.Millisecond)
+	if got := mock.count("three"); got != 0 {
+		t.Fatalf("lookup ran although the budget was still exhausted: %d", got)
+	}
+	if n := strings.Count(logs.String(), "budget exhausted"); n != 1 {
+		t.Fatalf("budget warnings = %d after re-enqueue, want still 1", n)
+	}
+
+	// The next window starts a fresh budget, so the word is enriched now.
+	advance(61 * time.Minute)
+	worker.Enqueue("three")
+	waitFor(t, 3*time.Second, func() bool {
+		return wordbookByWord(t, st, alice.ID)["three"].Translation != ""
+	}, "the word to be filled in the next budget window")
+	if got := mock.count("three"); got != 1 {
+		t.Fatalf("three lookups = %d, want 1 in the new window", got)
+	}
+	if item := wordbookByWord(t, st, alice.ID)["three"]; item.Translation != "n. three" {
+		t.Fatalf("three = %+v", item)
+	}
+}
+
+func TestWorkerLookupBudgetUnlimited(t *testing.T) {
+	st := newEnrichStore(t)
+	alice := createUser(t, st, "alice")
+	words := []string{"alpha", "bravo", "charlie", "delta", "echo", "foxtrot"}
+	inputs := make([]model.WordbookInput, 0, len(words))
+	for i, w := range words {
+		inputs = append(inputs, model.WordbookInput{ClientID: "c" + strconv.Itoa(i+1), Word: w, Source: "extension"})
+	}
+	addWordbook(t, st, alice.ID, inputs...)
+
+	var total int32
+	mock := &mockLookup{fn: func(ctx context.Context, word string) (dict.Result, error) {
+		atomic.AddInt32(&total, 1)
+		return dict.Result{Translation: "n. " + word, Source: dict.SourceYoudao}, nil
+	}}
+	// LookupBudget 0 (the zero value) means unlimited.
+	worker := enrich.New(enrich.Options{Store: st, Lookup: mock.lookup, Workers: 2})
+	worker.Start()
+	defer worker.Close()
+
+	worker.Enqueue(words...)
+	waitFor(t, 3*time.Second, func() bool {
+		return atomic.LoadInt32(&total) == int32(len(words))
+	}, "all words to be looked up")
 }

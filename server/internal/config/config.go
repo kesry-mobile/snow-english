@@ -24,6 +24,14 @@ const (
 	DefaultRegistrationMode = "open"
 	// DefaultEnrich enables the background word-translation enrichment.
 	DefaultEnrich = true
+	// DefaultEnrichRate is the default number of dictionary lookups the
+	// enrichment worker may perform per hour.
+	DefaultEnrichRate = 600
+	// MinJWTSecretBytes is the minimum length of an acceptable SNOW_JWT_SECRET.
+	MinJWTSecretBytes = 32
+	// PlaceholderJWTSecret is the example value shown in the README and the
+	// deployment template. It must never be used as a real secret.
+	PlaceholderJWTSecret = "change-me-to-a-long-random-string"
 )
 
 // Config is the fully resolved server configuration.
@@ -59,6 +67,11 @@ type Config struct {
 	// Enrich enables the background wordbook translation enrichment worker
 	// (SNOW_ENRICH, default true).
 	Enrich bool
+	// EnrichRate is the maximum number of dictionary lookups the enrichment
+	// worker performs per hour; 0 means unlimited (SNOW_ENRICH_RATE, default
+	// 600). It bounds how many third-party requests registered users can
+	// trigger through word collection.
+	EnrichRate int
 }
 
 // Load reads configuration from the process environment.
@@ -70,15 +83,16 @@ func Load() (*Config, error) {
 // fake environment.
 func FromEnv(getenv func(string) string) (*Config, error) {
 	cfg := &Config{
-		Addr:        DefaultAddr,
-		DBPath:      DefaultDBPath,
-		JWTTTL:      DefaultJWTTTL,
-		CORSOrigins: []string{DefaultCORS},
-		Seed:        DefaultSeed,
-		LoginRate:   DefaultLoginRate,
-		LogLevel:    DefaultLogLevel,
+		Addr:             DefaultAddr,
+		DBPath:           DefaultDBPath,
+		JWTTTL:           DefaultJWTTTL,
+		CORSOrigins:      []string{DefaultCORS},
+		Seed:             DefaultSeed,
+		LoginRate:        DefaultLoginRate,
+		LogLevel:         DefaultLogLevel,
 		RegistrationMode: DefaultRegistrationMode,
-		Enrich:      DefaultEnrich,
+		Enrich:           DefaultEnrich,
+		EnrichRate:       DefaultEnrichRate,
 	}
 
 	if v := strings.TrimSpace(getenv("SNOW_ADDR")); v != "" {
@@ -152,7 +166,21 @@ func FromEnv(getenv func(string) string) (*Config, error) {
 		}
 		cfg.Enrich = enrich
 	}
+	if v := strings.TrimSpace(getenv("SNOW_ENRICH_RATE")); v != "" {
+		rate, err := strconv.Atoi(v)
+		if err != nil || rate < 0 {
+			return nil, fmt.Errorf("invalid SNOW_ENRICH_RATE %q: must be a non-negative integer", v)
+		}
+		cfg.EnrichRate = rate
+	}
 	return cfg, nil
+}
+
+// WeakJWTSecret reports whether a configured SNOW_JWT_SECRET must not be used
+// in production: it is shorter than MinJWTSecretBytes or equals the
+// documented placeholder. Startup is not aborted; the caller should warn.
+func WeakJWTSecret(secret string) bool {
+	return len(secret) < MinJWTSecretBytes || secret == PlaceholderJWTSecret
 }
 
 // AllowsAnyOrigin reports whether the CORS configuration is a wildcard.

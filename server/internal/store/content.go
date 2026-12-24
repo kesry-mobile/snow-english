@@ -245,9 +245,16 @@ func (s *Store) WordsByPack(ctx context.Context, packCode string) (map[string]mo
 	return out, nil
 }
 
-// GetWord returns a visible (not soft-deleted) word by id.
+// visiblePackFilter restricts a words query to rows whose pack is visible:
+// it keeps words of published packs and drops words of hidden packs (draft
+// knowledge imports) as well as words whose pack row no longer exists.
+const visiblePackFilter = ` AND pack_code IN (SELECT code FROM word_packs WHERE COALESCE(visible, 1) = 1)`
+
+// GetWord returns a visible (not soft-deleted) word by id. Words of hidden
+// packs (unpublished knowledge imports) are not returned, matching
+// GET /packs/{code}/words; the admin UI reads them with GetAdminWord.
 func (s *Store) GetWord(ctx context.Context, id int64) (model.Word, error) {
-	row := s.db.QueryRowContext(ctx, `SELECT `+wordColumns+` FROM words WHERE id = ? AND deleted = 0`, id)
+	row := s.db.QueryRowContext(ctx, `SELECT `+wordColumns+` FROM words WHERE id = ? AND deleted = 0`+visiblePackFilter, id)
 	w, err := scanWord(row)
 	if errors.Is(err, sql.ErrNoRows) {
 		return model.Word{}, ErrNotFound

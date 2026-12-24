@@ -65,7 +65,7 @@ type priorityWordRow struct {
 func (s *Store) priorityWords(ctx context.Context, userID int64, limit int, now string) ([]model.PriorityWord, error) {
 	rows, err := s.db.QueryContext(ctx,
 		`SELECT agg.word, agg.occurrences, agg.sentence_count, agg.last_seen_at,
-			(SELECT w.id FROM words w WHERE LOWER(w.headword) = agg.word AND w.deleted = 0 ORDER BY w.id ASC LIMIT 1)
+			(SELECT w.id FROM words w WHERE LOWER(w.headword) = agg.word AND w.deleted = 0`+visiblePackFilter+` ORDER BY w.id ASC LIMIT 1)
 		FROM (
 			SELECT sw.word AS word, COUNT(*) AS occurrences, COUNT(DISTINCT sw.sentence_id) AS sentence_count, MAX(sn.created_at) AS last_seen_at
 			FROM sentence_words sw

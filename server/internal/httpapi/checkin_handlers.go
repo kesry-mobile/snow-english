@@ -2,7 +2,6 @@ package httpapi
 
 import (
 	"net/http"
-	"time"
 
 	"github.com/kesry-mobile/snow-english/server/internal/model"
 )
@@ -51,7 +50,7 @@ func (s *Server) handleCheckinUpsert(w http.ResponseWriter, r *http.Request) {
 		s.internalError(w, r, err)
 		return
 	}
-	streak, _ := computeStreaks(dates, time.Now().UTC())
+	streak, _ := computeStreaks(dates, clientNow(r))
 	checkin := model.Checkin{
 		Date:          req.Date,
 		LearnedCount:  req.LearnedCount,
@@ -98,6 +97,6 @@ func (s *Server) handleCheckinList(w http.ResponseWriter, r *http.Request) {
 		s.internalError(w, r, err)
 		return
 	}
-	streak, _ := computeStreaks(dates, time.Now().UTC())
+	streak, _ := computeStreaks(dates, clientNow(r))
 	writeJSON(w, http.StatusOK, checkinListResponse{Items: items, Streak: streak})
 }

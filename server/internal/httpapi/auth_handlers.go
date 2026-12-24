@@ -4,7 +4,6 @@ import (
 	"errors"
 	"net/http"
 	"strings"
-	"time"
 	"unicode/utf8"
 
 	"github.com/kesry-mobile/snow-english/server/internal/auth"
@@ -39,6 +38,12 @@ type registerResponse struct {
 type patchMeRequest struct {
 	DisplayName *string `json:"displayName"`
 	DailyGoal   *int    `json:"dailyGoal"`
+}
+
+// changePasswordRequest is the body of POST /auth/change-password.
+type changePasswordRequest struct {
+	CurrentPassword string `json:"currentPassword"`
+	NewPassword     string `json:"newPassword"`
 }
 
 type meStats struct {
@@ -112,7 +117,7 @@ func (s *Server) handleRegister(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusCreated, registerResponse{Pending: true, User: user})
 		return
 	}
-	token, err := auth.IssueToken([]byte(s.cfg.JWTSecret), s.cfg.JWTTTL, user.ID)
+	token, err := auth.IssueToken([]byte(s.cfg.JWTSecret), s.cfg.JWTTTL, user.ID, user.TokenVersion)
 	if err != nil {
 		s.internalError(w, r, err)
 		return
@@ -155,12 +160,54 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) writeAuthResponse(w http.ResponseWriter, r *http.Request, status int, user model.User) {
-	token, err := auth.IssueToken([]byte(s.cfg.JWTSecret), s.cfg.JWTTTL, user.ID)
+	// The token carries the user's current token_version so it stops working
+	// as soon as the password changes.
+	token, err := auth.IssueToken([]byte(s.cfg.JWTSecret), s.cfg.JWTTTL, user.ID, user.TokenVersion)
 	if err != nil {
 		s.internalError(w, r, err)
 		return
 	}
 	writeJSON(w, status, authResponse{Token: token, User: user})
+}
+
+// handleChangePassword lets a signed-in user replace their own password. The
+// existing tokens (including the one used for this request) are invalidated
+// and a fresh token for the new password is returned.
+func (s *Server) handleChangePassword(w http.ResponseWriter, r *http.Request) {
+	user, err := s.currentUser(r)
+	if err != nil {
+		s.writeUserError(w, r, err)
+		return
+	}
+	var req changePasswordRequest
+	if !s.decodeBody(w, r, &req) {
+		return
+	}
+	if err := auth.ValidatePassword(req.NewPassword); err != nil {
+		s.badRequest(w, "密码长度需为 8–128 位")
+		return
+	}
+	// A wrong current password must not be a 401: clients log the user out on
+	// 401, and the existing token is still perfectly valid.
+	if !auth.CheckPassword(user.PasswordHash, req.CurrentPassword) {
+		writeError(w, http.StatusBadRequest, codeInvalidCurrentPassword, "当前密码不正确")
+		return
+	}
+	hash, err := auth.HashPassword(req.NewPassword)
+	if err != nil {
+		s.internalError(w, r, err)
+		return
+	}
+	updated, err := s.store.UpdateUserPassword(r.Context(), user.ID, hash)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			s.writeUserError(w, r, errUnauthorized)
+			return
+		}
+		s.internalError(w, r, err)
+		return
+	}
+	s.writeAuthResponse(w, r, http.StatusOK, updated)
 }
 
 func (s *Server) handleGetMe(w http.ResponseWriter, r *http.Request) {
@@ -174,7 +221,7 @@ func (s *Server) handleGetMe(w http.ResponseWriter, r *http.Request) {
 		s.internalError(w, r, err)
 		return
 	}
-	streak, _ := computeStreaks(dates, time.Now().UTC())
+	streak, _ := computeStreaks(dates, clientNow(r))
 	counts, err := s.store.CountProgress(r.Context(), user.ID, model.Now())
 	if err != nil {
 		s.internalError(w, r, err)

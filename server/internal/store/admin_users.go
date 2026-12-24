@@ -68,7 +68,8 @@ func (s *Store) CreateUserWithOptions(ctx context.Context, in NewUser) (model.Us
 }
 
 // UpdateUserAdmin applies any non-nil fields (including role, status and a new
-// password hash) and returns the updated user.
+// password hash) and returns the updated user. A password change also advances
+// token_version, which invalidates the tokens issued before it.
 func (s *Store) UpdateUserAdmin(ctx context.Context, id int64, upd UserUpdate) (model.User, error) {
 	u, err := s.GetUserByID(ctx, id)
 	if err != nil {
@@ -86,14 +87,25 @@ func (s *Store) UpdateUserAdmin(ctx context.Context, id int64, upd UserUpdate) (
 	if upd.DailyGoal != nil {
 		u.DailyGoal = *upd.DailyGoal
 	}
-	if upd.PasswordHash != nil {
+	passwordChanged := upd.PasswordHash != nil
+	if passwordChanged {
 		u.PasswordHash = *upd.PasswordHash
 	}
 	u.UpdatedAt = model.Now()
+	// The token version is advanced in the same statement as the new hash,
+	// so no request can observe the changed password with the old version.
+	versionBump := 0
+	if passwordChanged {
+		versionBump = 1
+	}
 	if _, err := s.db.ExecContext(ctx,
-		`UPDATE users SET display_name = ?, role = ?, status = ?, daily_goal = ?, password_hash = ?, updated_at = ? WHERE id = ?`,
-		u.DisplayName, u.Role, u.Status, u.DailyGoal, u.PasswordHash, u.UpdatedAt, id); err != nil {
+		`UPDATE users SET display_name = ?, role = ?, status = ?, daily_goal = ?, password_hash = ?, token_version = token_version + ?, updated_at = ? WHERE id = ?`,
+		u.DisplayName, u.Role, u.Status, u.DailyGoal, u.PasswordHash, versionBump, u.UpdatedAt, id); err != nil {
 		return model.User{}, fmt.Errorf("update user: %w", err)
+	}
+	if passwordChanged {
+		// Report the stored token version rather than a derived one.
+		return s.GetUserByID(ctx, id)
 	}
 	return u, nil
 }

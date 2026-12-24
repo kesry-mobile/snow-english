@@ -96,6 +96,9 @@ func (s *Server) routes() http.Handler {
 
 	api.HandleFunc("POST /auth/register", s.rateLimit(s.handleRegister))
 	api.HandleFunc("POST /auth/login", s.rateLimit(s.handleLogin))
+	// Authenticated first so that only identified callers spend rate-limit
+	// tokens: guessing the current password is throttled per IP.
+	api.HandleFunc("POST /auth/change-password", s.requireAuth(s.rateLimit(s.handleChangePassword)))
 	api.HandleFunc("GET /me", s.requireAuth(s.handleGetMe))
 	api.HandleFunc("PATCH /me", s.requireAuth(s.handlePatchMe))
 

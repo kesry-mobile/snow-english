@@ -225,3 +225,88 @@ func TestClientIP(t *testing.T) {
 		t.Fatalf("clientIP used a spoofable header: %q", got)
 	}
 }
+
+func TestClientIPIPv6UsesPrefix(t *testing.T) {
+	cases := []struct {
+		remote string
+		want   string
+	}{
+		// Interface identifiers inside one /64 share a single key.
+		{"[2001:db8:1:2:3:4:5:6]:443", "2001:db8:1:2::/64"},
+		{"[2001:db8:1:2:ffff:ffff:ffff:ffff]:443", "2001:db8:1:2::/64"},
+		{"[2001:db8:1:3::1]:443", "2001:db8:1:3::/64"},
+		// Link-local addresses are keyed individually (a zone suffix is not an
+		// IP and is returned verbatim).
+		{"[fe80::1%eth0]:443", "fe80::1%eth0"},
+		{"[FE80::1234:5678]:443", "FE80::1234:5678"},
+		// IPv4 stays as-is, including the IPv4-mapped IPv6 form.
+		{"198.51.100.7:9", "198.51.100.7"},
+		{"[::ffff:198.51.100.7]:9", "198.51.100.7"},
+		// Unparseable peers keep the raw RemoteAddr.
+		{"not-an-address", "not-an-address"},
+		{"[2001:db8::1]", "[2001:db8::1]"},
+	}
+	for _, tc := range cases {
+		req := httptest.NewRequest(http.MethodGet, "/", nil)
+		req.RemoteAddr = tc.remote
+		if got := clientIP(req); got != tc.want {
+			t.Errorf("clientIP(%q) = %q, want %q", tc.remote, got, tc.want)
+		}
+	}
+}
+
+func TestTimezoneOffset(t *testing.T) {
+	cases := []struct {
+		header string
+		want   int
+	}{
+		{"", 0},
+		{"480", 480},
+		{" 480 ", 480},
+		{"+480", 480},
+		{"0", 0},
+		{"-480", -480},
+		{"-720", -720},
+		{"840", 840},
+		// Out of range or malformed values fall back to UTC.
+		{"-721", 0},
+		{"841", 0},
+		{"abc", 0},
+		{"12.5", 0},
+		{"UTC+8", 0},
+	}
+	for _, tc := range cases {
+		req := httptest.NewRequest(http.MethodGet, "/", nil)
+		if tc.header != "" {
+			req.Header.Set(timezoneHeader, tc.header)
+		}
+		if got := timezoneOffset(req); got != tc.want {
+			t.Errorf("timezoneOffset(%q) = %d, want %d", tc.header, got, tc.want)
+		}
+	}
+}
+
+func TestClientNowUsesTimezone(t *testing.T) {
+	// The offset decides the calendar date of "today": it is the zone of the
+	// returned time, while the instant itself stays the current one.
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	req.Header.Set(timezoneHeader, "480")
+	now := clientNow(req)
+	if _, offset := now.Zone(); offset != 8*60*60 {
+		t.Fatalf("clientNow zone offset = %d seconds, want %d", offset, 8*60*60)
+	}
+	if d := time.Since(now); d < -time.Minute || d > time.Minute {
+		t.Fatalf("clientNow is not the current time (delta %v)", d)
+	}
+
+	// Without the header, and with an invalid one, the time is in UTC.
+	for _, header := range []string{"", "abc", "900"} {
+		req := httptest.NewRequest(http.MethodGet, "/", nil)
+		if header != "" {
+			req.Header.Set(timezoneHeader, header)
+		}
+		if _, offset := clientNow(req).Zone(); offset != 0 {
+			t.Fatalf("clientNow with header %q has a non-UTC offset, want 0", header)
+		}
+	}
+}

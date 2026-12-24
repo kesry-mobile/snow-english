@@ -6,9 +6,11 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
+	"github.com/golang-jwt/jwt/v5"
 	"github.com/kesry-mobile/snow-english/server/internal/auth"
 	"github.com/kesry-mobile/snow-english/server/internal/model"
 	"github.com/kesry-mobile/snow-english/server/internal/store"
@@ -370,7 +372,7 @@ func TestLoginStatusAndTokenInvalidation(t *testing.T) {
 	assertStatus(t, env.do(http.MethodGet, "/api/v1/me", alice.Token, nil), http.StatusOK)
 
 	// A token for a user that no longer exists is rejected with 401.
-	ghostToken, err := auth.IssueToken([]byte(env.cfg.JWTSecret), time.Hour, 999999)
+	ghostToken, err := auth.IssueToken([]byte(env.cfg.JWTSecret), time.Hour, 999999, 0)
 	if err != nil {
 		t.Fatalf("IssueToken: %v", err)
 	}
@@ -384,6 +386,221 @@ func TestLoginStatusAndTokenInvalidation(t *testing.T) {
 	assertErrorCode(t, env.do(http.MethodPost, "/api/v1/auth/login", "", map[string]any{
 		"username": "bob", "password": testPassword,
 	}), http.StatusUnauthorized, "INVALID_CREDENTIALS")
+}
+
+// legacyToken signs a token without a "ver" claim, exactly like the tokens
+// issued before token versions existed.
+func legacyToken(t *testing.T, secret string, userID int64) string {
+	t.Helper()
+	signed, err := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.RegisteredClaims{
+		Subject:   strconv.FormatInt(userID, 10),
+		Issuer:    "snow-english",
+		ExpiresAt: jwt.NewNumericDate(time.Now().Add(time.Hour)),
+	}).SignedString([]byte(secret))
+	if err != nil {
+		t.Fatalf("sign legacy token: %v", err)
+	}
+	return signed
+}
+
+// loginAs signs in with the given credentials and returns the response.
+func (e *testEnv) loginAs(username, password string) loginResponse {
+	e.t.Helper()
+	resp := e.do(http.MethodPost, "/api/v1/auth/login", "", map[string]any{"username": username, "password": password})
+	assertStatus(e.t, resp, http.StatusOK)
+	return decodeBody[loginResponse](e.t, resp.body)
+}
+
+func TestChangePassword(t *testing.T) {
+	env := newTestEnv(t, nil)
+	alice := env.register("alice", "Alice")
+	const newPath = "/api/v1/auth/change-password"
+	const newPassword = "{{SECRET_newpw123}}"
+
+	// The endpoint requires a token.
+	assertErrorCode(t, env.do(http.MethodPost, newPath, "", map[string]any{
+		"currentPassword": testPassword, "newPassword": newPassword,
+	}), http.StatusUnauthorized, "UNAUTHORIZED")
+
+	// The new password must satisfy the length policy; the current one is
+	// irrelevant while the request is malformed.
+	for _, body := range []map[string]any{
+		{"currentPassword": testPassword, "newPassword": "short"},
+		{"currentPassword": testPassword, "newPassword": strings.Repeat("p", 129)},
+		{"currentPassword": testPassword},
+		{"newPassword": newPassword},
+		{},
+	} {
+		assertErrorCode(t, env.do(http.MethodPost, newPath, alice.Token, body), http.StatusBadRequest, "BAD_REQUEST")
+	}
+	assertErrorCode(t, env.doRaw(http.MethodPost, newPath, alice.Token, strings.NewReader("{")), http.StatusBadRequest, "BAD_REQUEST")
+
+	// A wrong current password is a 400 with a dedicated code, never a 401
+	// (clients log the user out on 401), and the token stays valid.
+	resp := env.do(http.MethodPost, newPath, alice.Token, map[string]any{
+		"currentPassword": "wrong-password", "newPassword": newPassword,
+	})
+	assertErrorCode(t, resp, http.StatusBadRequest, "INVALID_CURRENT_PASSWORD")
+	if failure := decodeBody[errorResponse](t, resp.body); failure.Error.Message != "当前密码不正确" {
+		t.Fatalf("error message = %q, want 当前密码不正确", failure.Error.Message)
+	}
+	assertStatus(t, env.do(http.MethodGet, "/api/v1/me", alice.Token, nil), http.StatusOK)
+	assertErrorCode(t, env.do(http.MethodPost, "/api/v1/auth/login", "", map[string]any{
+		"username": "alice", "password": newPassword,
+	}), http.StatusUnauthorized, "INVALID_CREDENTIALS")
+
+	// A second device is signed in before the change; it must be logged out
+	// by it as well.
+	other := env.loginAs("alice", testPassword)
+
+	// Success returns a fresh token for the new password.
+	resp = env.do(http.MethodPost, newPath, alice.Token, map[string]any{
+		"currentPassword": testPassword, "newPassword": newPassword,
+	})
+	assertStatus(t, resp, http.StatusOK)
+	changed := decodeBody[authResponse](t, resp.body)
+	if changed.Token == "" || changed.Token == alice.Token {
+		t.Fatalf("change-password did not issue a fresh token: %+v", changed)
+	}
+	if changed.User.ID != alice.User.ID || changed.User.Username != "alice" {
+		t.Fatalf("change-password returned another user: %+v", changed.User)
+	}
+	if strings.Contains(string(resp.body), "passwordHash") || strings.Contains(string(resp.body), "tokenVersion") {
+		t.Fatalf("change-password leaks internal fields: %s", resp.body)
+	}
+
+	// Every token issued before the change is rejected; the new one works.
+	assertErrorCode(t, env.do(http.MethodGet, "/api/v1/me", alice.Token, nil), http.StatusUnauthorized, "UNAUTHORIZED")
+	assertErrorCode(t, env.do(http.MethodGet, "/api/v1/me", other.Token, nil), http.StatusUnauthorized, "UNAUTHORIZED")
+	assertErrorCode(t, env.do(http.MethodPost, newPath, other.Token, map[string]any{
+		"currentPassword": newPassword, "newPassword": testPassword,
+	}), http.StatusUnauthorized, "UNAUTHORIZED")
+	assertStatus(t, env.do(http.MethodGet, "/api/v1/me", changed.Token, nil), http.StatusOK)
+
+	// The old password no longer works; the new one does.
+	assertErrorCode(t, env.do(http.MethodPost, "/api/v1/auth/login", "", map[string]any{
+		"username": "alice", "password": testPassword,
+	}), http.StatusUnauthorized, "INVALID_CREDENTIALS")
+	fresh := env.loginAs("alice", newPassword)
+	assertStatus(t, env.do(http.MethodGet, "/api/v1/me", fresh.Token, nil), http.StatusOK)
+
+	// A second change invalidates the tokens of the first one again.
+	resp = env.do(http.MethodPost, newPath, changed.Token, map[string]any{
+		"currentPassword": newPassword, "newPassword": testPassword,
+	})
+	assertStatus(t, resp, http.StatusOK)
+	again := decodeBody[authResponse](t, resp.body)
+	assertErrorCode(t, env.do(http.MethodGet, "/api/v1/me", changed.Token, nil), http.StatusUnauthorized, "UNAUTHORIZED")
+	assertErrorCode(t, env.do(http.MethodGet, "/api/v1/me", fresh.Token, nil), http.StatusUnauthorized, "UNAUTHORIZED")
+	assertStatus(t, env.do(http.MethodGet, "/api/v1/me", again.Token, nil), http.StatusOK)
+}
+
+func TestAdminPasswordResetInvalidatesTokens(t *testing.T) {
+	env := newTestEnv(t, nil)
+	admin := env.createAdmin("root_admin", testPassword)
+	alice := env.register("alice", "Alice")
+	const resetPassword = "{{SECRET_newpw123}}"
+
+	// A token issued before token versions existed has no "ver" claim and
+	// counts as version 0, so it keeps working after the upgrade.
+	legacy := legacyToken(t, env.cfg.JWTSecret, alice.User.ID)
+	assertStatus(t, env.do(http.MethodGet, "/api/v1/me", legacy, nil), http.StatusOK)
+	// A token carrying a version the user never reached is rejected.
+	future, err := auth.IssueToken([]byte(env.cfg.JWTSecret), time.Hour, alice.User.ID, 5)
+	if err != nil {
+		t.Fatalf("IssueToken: %v", err)
+	}
+	assertErrorCode(t, env.do(http.MethodGet, "/api/v1/me", future, nil), http.StatusUnauthorized, "UNAUTHORIZED")
+
+	// The admin resets alice's password: every token issued before, including
+	// the pre-upgrade one, is rejected on every authenticated endpoint.
+	resp := env.do(http.MethodPatch, idPath("/api/v1/admin/users/", alice.User.ID), admin.Token, map[string]any{"password": resetPassword})
+	assertStatus(t, resp, http.StatusOK)
+	for _, token := range []string{alice.Token, legacy} {
+		assertErrorCode(t, env.do(http.MethodGet, "/api/v1/me", token, nil), http.StatusUnauthorized, "UNAUTHORIZED")
+		assertErrorCode(t, env.do(http.MethodGet, "/api/v1/stats/summary", token, nil), http.StatusUnauthorized, "UNAUTHORIZED")
+		assertErrorCode(t, env.do(http.MethodPost, "/api/v1/checkins", token, map[string]any{"date": "2026-12-22"}), http.StatusUnauthorized, "UNAUTHORIZED")
+	}
+	// The stored version moved on exactly once: a token for version 1 works.
+	v1, err := auth.IssueToken([]byte(env.cfg.JWTSecret), time.Hour, alice.User.ID, 1)
+	if err != nil {
+		t.Fatalf("IssueToken: %v", err)
+	}
+	assertStatus(t, env.do(http.MethodGet, "/api/v1/me", v1, nil), http.StatusOK)
+
+	// A fresh login with the new password yields a working token.
+	loggedIn := env.loginAs("alice", resetPassword)
+	assertStatus(t, env.do(http.MethodGet, "/api/v1/me", loggedIn.Token, nil), http.StatusOK)
+
+	// Edits that do not touch the password leave existing tokens alone.
+	resp = env.do(http.MethodPatch, idPath("/api/v1/admin/users/", alice.User.ID), admin.Token, map[string]any{"displayName": "Alice R"})
+	assertStatus(t, resp, http.StatusOK)
+	assertStatus(t, env.do(http.MethodGet, "/api/v1/me", loggedIn.Token, nil), http.StatusOK)
+	assertStatus(t, env.do(http.MethodGet, "/api/v1/me", v1, nil), http.StatusOK)
+	// The admin's own token is unaffected by someone else's reset.
+	assertStatus(t, env.do(http.MethodGet, "/api/v1/admin/overview", admin.Token, nil), http.StatusOK)
+}
+
+// TestLastAdminProtectionUnderConcurrency demotes two admins by each other at
+// the same time. The last-admin check and the update are separate statements,
+// so without serialisation both requests could pass the check and leave no
+// active admin; with the mutex exactly one succeeds.
+func TestLastAdminProtectionUnderConcurrency(t *testing.T) {
+	env := newTestEnv(t, nil)
+	root := env.createAdmin("root_admin", testPassword)
+	resp := env.do(http.MethodPost, "/api/v1/admin/users", root.Token, map[string]any{
+		"username": "second_admin", "password": testPassword, "role": "admin",
+	})
+	assertStatus(t, resp, http.StatusCreated)
+	second := env.loginAs("second_admin", testPassword)
+
+	statuses := make(chan int, 2)
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	for _, attempt := range []struct {
+		token  string
+		target int64
+	}{
+		{root.Token, second.User.ID},
+		{second.Token, root.User.ID},
+	} {
+		wg.Add(1)
+		go func(token string, target int64) {
+			defer wg.Done()
+			<-start
+			statuses <- env.do(http.MethodPatch, idPath("/api/v1/admin/users/", target), token, map[string]any{"role": "user"}).status
+		}(attempt.token, attempt.target)
+	}
+	close(start)
+	wg.Wait()
+	close(statuses)
+
+	var succeeded, refused int
+	for status := range statuses {
+		switch status {
+		case http.StatusOK:
+			succeeded++
+		// The loser either hit the last-admin rule or was demoted itself
+		// before its request was authenticated.
+		case http.StatusConflict, http.StatusForbidden:
+			refused++
+		default:
+			t.Fatalf("unexpected status %d from a concurrent demotion", status)
+		}
+	}
+	if succeeded != 1 || refused != 1 {
+		t.Fatalf("concurrent demotions: %d succeeded and %d refused, want exactly one of each", succeeded, refused)
+	}
+	n, err := env.store.CountActiveAdmins(context.Background())
+	if err != nil || n != 1 {
+		t.Fatalf("active admins after concurrent demotions = %d, %v, want 1", n, err)
+	}
+	// The surviving admin still has access.
+	overview := env.do(http.MethodGet, "/api/v1/admin/users", root.Token, nil)
+	overviewSecond := env.do(http.MethodGet, "/api/v1/admin/users", second.Token, nil)
+	if (overview.status == http.StatusOK) == (overviewSecond.status == http.StatusOK) {
+		t.Fatalf("exactly one admin must still have access: root=%d second=%d", overview.status, overviewSecond.status)
+	}
 }
 
 func TestAdminAuthorization(t *testing.T) {

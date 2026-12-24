@@ -141,9 +141,14 @@ func TestCreateKnowledgeImportAndLists(t *testing.T) {
 	if len(words[0].Definitions) != 1 || words[0].Definitions[0].Meaning != "放弃" {
 		t.Fatalf("first word definitions = %+v", words[0].Definitions)
 	}
-	stored, err := st.GetWord(ctx, words[0].WordID)
+	// Words of a draft import belong to a hidden pack: the public GetWord does
+	// not return them, the admin view does.
+	if _, err := st.GetWord(ctx, words[0].WordID); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("GetWord(draft word) error = %v, want ErrNotFound", err)
+	}
+	stored, err := st.GetAdminWord(ctx, words[0].WordID)
 	if err != nil {
-		t.Fatalf("GetWord: %v", err)
+		t.Fatalf("GetAdminWord: %v", err)
 	}
 	if stored.Source != model.SourceAdmin || stored.Version != t1 || stored.PackCode != created.PackCode {
 		t.Fatalf("stored word = %+v", stored)
@@ -321,6 +326,15 @@ func TestPublishUnpublishKnowledgeImport(t *testing.T) {
 	} else if len(packs) != 1 || packs[0].Code != "core" {
 		t.Fatalf("ListPacks before publish = %+v, want only core", packs)
 	}
+	// The draft's words are not publicly readable.
+	words, _, err := st.ListKnowledgeWords(ctx, created.ID, "", 0, 0, 50)
+	if err != nil || len(words) == 0 {
+		t.Fatalf("ListKnowledgeWords = %+v, %v", words, err)
+	}
+	draftWordID := words[0].WordID
+	if _, err := st.GetWord(ctx, draftWordID); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("GetWord(draft word) error = %v, want ErrNotFound", err)
+	}
 
 	published, err := st.PublishKnowledgeImport(ctx, created.ID)
 	if err != nil {
@@ -350,6 +364,10 @@ func TestPublishUnpublishKnowledgeImport(t *testing.T) {
 	} else if len(packs) != 2 {
 		t.Fatalf("ListPacks after publish = %d packs, want 2", len(packs))
 	}
+	// Publishing makes the words publicly readable.
+	if w, err := st.GetWord(ctx, draftWordID); err != nil || w.ID != draftWordID || w.PackCode != created.PackCode {
+		t.Fatalf("GetWord(published word) = %+v, %v, want the import pack word", w, err)
+	}
 	items, _, err := st.ListPublishedKnowledge(ctx, "", nil, 50)
 	if err != nil {
 		t.Fatalf("ListPublishedKnowledge: %v", err)
@@ -377,6 +395,10 @@ func TestPublishUnpublishKnowledgeImport(t *testing.T) {
 		t.Fatalf("GetPack: %v", err)
 	} else if pack.Visible {
 		t.Fatalf("pack Visible = true after unpublish")
+	}
+	// Unpublishing hides the words again.
+	if _, err := st.GetWord(ctx, draftWordID); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("GetWord after unpublish error = %v, want ErrNotFound", err)
 	}
 	if items, _, err := st.ListPublishedKnowledge(ctx, "", nil, 50); err != nil {
 		t.Fatalf("ListPublishedKnowledge: %v", err)

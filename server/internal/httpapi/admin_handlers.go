@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -17,6 +18,14 @@ const (
 	defaultAdminListLimit = 50
 	maxAdminListLimit     = 200
 )
+
+// adminUserMu serialises admin mutations of user accounts (PATCH and DELETE
+// /admin/users/{id}). Their last-admin protections count the remaining admins
+// and then update the account in separate statements, so without serialisation
+// two concurrent demotions (or deletions) could both pass the count check and
+// leave the server without an active admin. The server is a single process, so
+// a process-wide mutex is sufficient.
+var adminUserMu sync.Mutex
 
 // adminLimit parses the limit query parameter of admin list endpoints.
 func adminLimit(r *http.Request) (int, error) {
@@ -243,24 +252,11 @@ func (s *Server) handleAdminPatchUser(w http.ResponseWriter, r *http.Request) {
 		s.badRequest(w, "无效的用户 ID")
 		return
 	}
-	target, err := s.store.GetUserByID(r.Context(), id)
-	if errors.Is(err, store.ErrNotFound) {
-		writeError(w, http.StatusNotFound, codeNotFound, "用户不存在")
-		return
-	}
-	if err != nil {
-		s.internalError(w, r, err)
-		return
-	}
 	var req adminPatchUserRequest
 	if !s.decodeBody(w, r, &req) {
 		return
 	}
 	upd := store.UserUpdate{}
-	newRole := target.Role
-	newStatus := target.Status
-	roleChanged := false
-	statusChanged := false
 	if req.DisplayName != nil {
 		name := strings.TrimSpace(*req.DisplayName)
 		if name == "" || utf8.RuneCountInString(name) > maxDisplayNameRunes {
@@ -276,8 +272,6 @@ func (s *Server) handleAdminPatchUser(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		upd.Role = &role
-		newRole = role
-		roleChanged = role != target.Role
 	}
 	if req.Status != nil {
 		status := strings.ToLower(strings.TrimSpace(*req.Status))
@@ -286,8 +280,6 @@ func (s *Server) handleAdminPatchUser(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		upd.Status = &status
-		newStatus = status
-		statusChanged = status != target.Status
 	}
 	if req.DailyGoal != nil {
 		if *req.DailyGoal < model.MinDailyGoal || *req.DailyGoal > model.MaxDailyGoal {
@@ -309,6 +301,41 @@ func (s *Server) handleAdminPatchUser(w http.ResponseWriter, r *http.Request) {
 		upd.PasswordHash = &hash
 	}
 
+	// Loading the target, the last-admin check and the update run under
+	// adminUserMu so they cannot interleave with another admin mutation.
+	adminUserMu.Lock()
+	updated, ok := s.applyAdminUserUpdate(w, r, actor.ID, id, upd)
+	adminUserMu.Unlock()
+	if !ok {
+		return
+	}
+	writeJSON(w, http.StatusOK, updated)
+}
+
+// applyAdminUserUpdate loads the target account, enforces the last-admin and
+// self-protection rules and applies upd, returning the updated admin view of
+// the user. On failure it writes the error response and returns false. The
+// caller must hold adminUserMu.
+func (s *Server) applyAdminUserUpdate(w http.ResponseWriter, r *http.Request, actorID, id int64, upd store.UserUpdate) (model.AdminUser, bool) {
+	target, err := s.store.GetUserByID(r.Context(), id)
+	if errors.Is(err, store.ErrNotFound) {
+		writeError(w, http.StatusNotFound, codeNotFound, "用户不存在")
+		return model.AdminUser{}, false
+	}
+	if err != nil {
+		s.internalError(w, r, err)
+		return model.AdminUser{}, false
+	}
+	newRole, newStatus := target.Role, target.Status
+	roleChanged, statusChanged := false, false
+	if upd.Role != nil {
+		newRole = *upd.Role
+		roleChanged = newRole != target.Role
+	}
+	if upd.Status != nil {
+		newStatus = *upd.Status
+		statusChanged = newStatus != target.Status
+	}
 	// The last active admin cannot be demoted or disabled.
 	wasActiveAdmin := target.Role == model.RoleAdmin && target.Status == model.StatusActive
 	remainsActiveAdmin := newRole == model.RoleAdmin && newStatus == model.StatusActive
@@ -316,32 +343,32 @@ func (s *Server) handleAdminPatchUser(w http.ResponseWriter, r *http.Request) {
 		count, err := s.store.CountActiveAdmins(r.Context())
 		if err != nil {
 			s.internalError(w, r, err)
-			return
+			return model.AdminUser{}, false
 		}
 		if count <= 1 {
 			writeError(w, http.StatusConflict, codeLastAdmin, "不能降级或禁用最后一个管理员")
-			return
+			return model.AdminUser{}, false
 		}
 	}
 	// Admins cannot change their own role or status.
-	if target.ID == actor.ID && (roleChanged || statusChanged) {
+	if target.ID == actorID && (roleChanged || statusChanged) {
 		writeError(w, http.StatusConflict, codeSelfForbidden, "不能修改自己的角色或状态")
-		return
+		return model.AdminUser{}, false
 	}
 	if _, err := s.store.UpdateUserAdmin(r.Context(), id, upd); err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			writeError(w, http.StatusNotFound, codeNotFound, "用户不存在")
-			return
+			return model.AdminUser{}, false
 		}
 		s.internalError(w, r, err)
-		return
+		return model.AdminUser{}, false
 	}
 	updated, err := s.store.AdminUserByID(r.Context(), id)
 	if err != nil {
 		s.internalError(w, r, err)
-		return
+		return model.AdminUser{}, false
 	}
-	writeJSON(w, http.StatusOK, updated)
+	return updated, true
 }
 
 func (s *Server) handleAdminDeleteUser(w http.ResponseWriter, r *http.Request) {
@@ -359,35 +386,50 @@ func (s *Server) handleAdminDeleteUser(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusConflict, codeSelfForbidden, "不能删除自己")
 		return
 	}
+	// The last-admin check and the deletion run under adminUserMu so two
+	// concurrent deletions cannot both pass the count check.
+	adminUserMu.Lock()
+	ok = s.applyAdminUserDelete(w, r, id)
+	adminUserMu.Unlock()
+	if !ok {
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// applyAdminUserDelete enforces the last-admin rule and deletes the user with
+// all of their data. On failure it writes the error response and returns
+// false. The caller must hold adminUserMu.
+func (s *Server) applyAdminUserDelete(w http.ResponseWriter, r *http.Request, id int64) bool {
 	target, err := s.store.GetUserByID(r.Context(), id)
 	if errors.Is(err, store.ErrNotFound) {
 		writeError(w, http.StatusNotFound, codeNotFound, "用户不存在")
-		return
+		return false
 	}
 	if err != nil {
 		s.internalError(w, r, err)
-		return
+		return false
 	}
 	if target.Role == model.RoleAdmin {
 		count, err := s.store.CountAdmins(r.Context())
 		if err != nil {
 			s.internalError(w, r, err)
-			return
+			return false
 		}
 		if count <= 1 {
 			writeError(w, http.StatusConflict, codeLastAdmin, "不能删除最后一个管理员")
-			return
+			return false
 		}
 	}
 	if err := s.store.DeleteUser(r.Context(), id); err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			writeError(w, http.StatusNotFound, codeNotFound, "用户不存在")
-			return
+			return false
 		}
 		s.internalError(w, r, err)
-		return
+		return false
 	}
-	w.WriteHeader(http.StatusNoContent)
+	return true
 }
 
 func (s *Server) handleAdminPassagesList(w http.ResponseWriter, r *http.Request) {

@@ -15,12 +15,15 @@ import (
 // when today has no check-in yet (so a streak is not lost before the day is
 // over). Dates in the future are ignored. The longest streak is the longest
 // run of consecutive dates up to today.
+//
+// Check-in dates are the client's local calendar dates, so "today" is the
+// calendar date of now in the zone of the given time (see clientNow), not the
+// UTC date.
 func computeStreaks(dates []string, now time.Time) (current, longest int) {
 	if len(dates) == 0 {
 		return 0, 0
 	}
-	utc := now.UTC()
-	today := time.Date(utc.Year(), utc.Month(), utc.Day(), 0, 0, 0, 0, time.UTC)
+	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
 	set := make(map[string]struct{}, len(dates))
 	parsed := make([]time.Time, 0, len(dates))
 	for _, d := range dates {
@@ -80,7 +83,9 @@ func (s *Server) handleStatsSummary(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := r.Context()
-	now := time.Now().UTC()
+	// "Today" and the last-7-days window follow the client's calendar (see
+	// X-Timezone-Offset); timestamps compared against stored values stay UTC.
+	now := clientNow(r)
 	today := now.Format(model.DateLayout)
 
 	dates, err := s.store.CheckinDates(ctx, user.ID)

@@ -150,6 +150,33 @@ func TestExtractPDFInvalid(t *testing.T) {
 	}
 }
 
+func TestCheckPDFPageLimit(t *testing.T) {
+	for _, pages := range []int{0, 1, 1000, MaxPDFPages} {
+		if err := checkPDFPageLimit(pages); err != nil {
+			t.Errorf("checkPDFPageLimit(%d) = %v, want nil", pages, err)
+		}
+	}
+	for _, pages := range []int{MaxPDFPages + 1, 100000} {
+		err := checkPDFPageLimit(pages)
+		if !errors.Is(err, ErrBadFile) {
+			t.Errorf("checkPDFPageLimit(%d) = %v, want ErrBadFile", pages, err)
+		}
+	}
+}
+
+func TestExtractPDFRejectsTooManyPages(t *testing.T) {
+	// The page tree advertises MaxPDFPages+1 pages, so the document is
+	// rejected before any text is extracted.
+	data := buildPDFWithPageCount("Hello from the PDF file.", MaxPDFPages+1)
+	_, _, err := Extract("huge.pdf", data)
+	if !errors.Is(err, ErrBadFile) {
+		t.Fatalf("Extract(%d-page pdf) error = %v, want ErrBadFile", MaxPDFPages+1, err)
+	}
+	if !strings.Contains(err.Error(), "2000") {
+		t.Fatalf("error %q should mention the page limit", err)
+	}
+}
+
 func TestSplitParagraphs(t *testing.T) {
 	paragraphs := SplitParagraphs("First line\nstill first.\n\n\nSecond paragraph.\n")
 	if len(paragraphs) != 2 {
@@ -201,6 +228,13 @@ func buildDOCX(t *testing.T, documentXML string) []byte {
 // buildPDF builds a minimal single-page text PDF with a correct cross-reference
 // table so the vendored parser can read it.
 func buildPDF(text string) []byte {
+	return buildPDFWithPageCount(text, 1)
+}
+
+// buildPDFWithPageCount is buildPDF whose page tree advertises count pages
+// while still containing a single page object. The page limit is checked from
+// the advertised count, so tests can exercise it without a huge fixture.
+func buildPDFWithPageCount(text string, count int) []byte {
 	var buf bytes.Buffer
 	buf.WriteString("%PDF-1.4\n")
 	offsets := make([]int, 6)
@@ -209,7 +243,7 @@ func buildPDF(text string) []byte {
 		fmt.Fprintf(&buf, "%d 0 obj\n%s\nendobj\n", num, body)
 	}
 	writeObj(1, "<< /Type /Catalog /Pages 2 0 R >>")
-	writeObj(2, "<< /Type /Pages /Kids [3 0 R] /Count 1 >>")
+	writeObj(2, fmt.Sprintf("<< /Type /Pages /Kids [3 0 R] /Count %d >>", count))
 	writeObj(3, "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>")
 	writeObj(4, "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>")
 	stream := fmt.Sprintf("BT /F1 12 Tf 72 720 Td (%s) Tj ET", text)

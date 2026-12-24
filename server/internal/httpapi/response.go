@@ -8,20 +8,21 @@ import (
 
 // Error codes defined by docs/api.md.
 const (
-	codeBadRequest         = "BAD_REQUEST"
-	codeUnauthorized       = "UNAUTHORIZED"
-	codeInvalidCredentials = "INVALID_CREDENTIALS"
-	codeForbidden          = "FORBIDDEN"
-	codeNotFound           = "NOT_FOUND"
-	codeUsernameTaken      = "USERNAME_TAKEN"
-	codeRateLimited        = "RATE_LIMITED"
-	codeInternal           = "INTERNAL"
-	codeAccountPending     = "ACCOUNT_PENDING"
-	codeAccountDisabled    = "ACCOUNT_DISABLED"
-	codeRegistrationClosed = "REGISTRATION_CLOSED"
-	codeLastAdmin          = "LAST_ADMIN"
-	codeSelfForbidden      = "SELF_FORBIDDEN"
-	codeConflict           = "CONFLICT"
+	codeBadRequest             = "BAD_REQUEST"
+	codeUnauthorized           = "UNAUTHORIZED"
+	codeInvalidCredentials     = "INVALID_CREDENTIALS"
+	codeForbidden              = "FORBIDDEN"
+	codeNotFound               = "NOT_FOUND"
+	codeUsernameTaken          = "USERNAME_TAKEN"
+	codeRateLimited            = "RATE_LIMITED"
+	codeInternal               = "INTERNAL"
+	codeAccountPending         = "ACCOUNT_PENDING"
+	codeAccountDisabled        = "ACCOUNT_DISABLED"
+	codeRegistrationClosed     = "REGISTRATION_CLOSED"
+	codeLastAdmin              = "LAST_ADMIN"
+	codeSelfForbidden          = "SELF_FORBIDDEN"
+	codeConflict               = "CONFLICT"
+	codeInvalidCurrentPassword = "INVALID_CURRENT_PASSWORD"
 )
 
 type errorEnvelope struct {

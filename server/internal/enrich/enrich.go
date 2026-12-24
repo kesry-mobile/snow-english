@@ -23,6 +23,8 @@ const (
 	DefaultQueueSize = 1024
 	// lookupTimeout bounds one dictionary lookup.
 	lookupTimeout = 15 * time.Second
+	// budgetWindow is the length of the hourly lookup budget window.
+	budgetWindow = time.Hour
 )
 
 // Options configures a Worker.
@@ -38,17 +40,27 @@ type Options struct {
 	Workers int
 	// QueueSize is the pending queue capacity (default 1024).
 	QueueSize int
+	// LookupBudget is the maximum number of dictionary lookups (cache
+	// misses) the worker performs per hour; 0, the zero value, means
+	// unlimited. It bounds how many third-party requests word collection can
+	// trigger. The server passes SNOW_ENRICH_RATE (default 600).
+	LookupBudget int
+	// Now is the clock used for the lookup budget window; nil uses time.Now.
+	// Tests inject a fake clock.
+	Now func() time.Time
 }
 
 // Worker enriches wordbook entries with translations fetched from the
 // dictionary. Enqueue never blocks on network work: HTTP handlers only add
 // words to the queue and a small pool of goroutines performs the lookups.
 type Worker struct {
-	store   *store.Store
-	lookup  dict.LookupFunc
-	log     *slog.Logger
-	workers int
-	queue   chan string
+	store        *store.Store
+	lookup       dict.LookupFunc
+	log          *slog.Logger
+	workers      int
+	queue        chan string
+	lookupBudget int
+	now          func() time.Time
 
 	baseCtx context.Context
 	cancel  context.CancelFunc
@@ -57,17 +69,25 @@ type Worker struct {
 	mu      sync.Mutex
 	pending map[string]struct{}
 	closed  bool
+
+	// budgetMu guards the lookup budget counters below.
+	budgetMu     sync.Mutex
+	windowStart  time.Time
+	used         int
+	windowWarned bool
 }
 
 // New builds a Worker. Call Start before Enqueue.
 func New(opts Options) *Worker {
 	w := &Worker{
-		store:   opts.Store,
-		lookup:  opts.Lookup,
-		log:     opts.Logger,
-		workers: opts.Workers,
-		queue:   make(chan string, opts.QueueSize),
-		pending: make(map[string]struct{}),
+		store:        opts.Store,
+		lookup:       opts.Lookup,
+		log:          opts.Logger,
+		workers:      opts.Workers,
+		queue:        make(chan string, opts.QueueSize),
+		pending:      make(map[string]struct{}),
+		lookupBudget: opts.LookupBudget,
+		now:          opts.Now,
 	}
 	if w.lookup == nil {
 		w.lookup = dict.NewClient().Lookup
@@ -80,6 +100,9 @@ func New(opts Options) *Worker {
 	}
 	if opts.QueueSize <= 0 {
 		w.queue = make(chan string, DefaultQueueSize)
+	}
+	if w.now == nil {
+		w.now = time.Now
 	}
 	w.baseCtx, w.cancel = context.WithCancel(context.Background())
 	return w
@@ -180,6 +203,37 @@ func (w *Worker) run() {
 	}
 }
 
+// allowLookup consumes one unit of the hourly lookup budget. It reports false
+// when the budget is exhausted for the current window, in which case the word
+// stays un-enriched and is retried by a later enqueue or backfill. Each
+// exhausted window logs a single warning. Cached translations never consume
+// budget because they need no network request.
+func (w *Worker) allowLookup() bool {
+	w.budgetMu.Lock()
+	defer w.budgetMu.Unlock()
+	if w.lookupBudget <= 0 {
+		return true
+	}
+	now := w.now()
+	// Fixed windows anchored at the first lookup after the previous window
+	// ended, so an idle worker starts a fresh budget when work arrives.
+	if w.windowStart.IsZero() || now.Sub(w.windowStart) >= budgetWindow {
+		w.windowStart = now
+		w.used = 0
+		w.windowWarned = false
+	}
+	if w.used >= w.lookupBudget {
+		if !w.windowWarned {
+			w.windowWarned = true
+			w.log.Warn("enrich: hourly lookup budget exhausted, dictionary lookups pause until the next window",
+				"budget", w.lookupBudget, "window", budgetWindow.String())
+		}
+		return false
+	}
+	w.used++
+	return true
+}
+
 // process resolves and stores the translation of one normalized word: a cache
 // hit is applied directly, otherwise the dictionary is queried, the result is
 // cached and the matching wordbook rows are filled. Failures are logged and
@@ -201,6 +255,9 @@ func (w *Worker) process(word string) {
 		return
 	}
 
+	if !w.allowLookup() {
+		return
+	}
 	res, err := w.lookup(ctx, word)
 	if err != nil {
 		if w.baseCtx.Err() == nil {

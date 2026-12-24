@@ -88,6 +88,7 @@ var schemaStatements = []string{
 		role TEXT NOT NULL DEFAULT 'user',
 		status TEXT NOT NULL DEFAULT 'active',
 		daily_goal INTEGER NOT NULL DEFAULT 20,
+		token_version INTEGER NOT NULL DEFAULT 0,
 		created_at TEXT NOT NULL,
 		updated_at TEXT NOT NULL
 	)`,
@@ -308,6 +309,7 @@ func (s *Store) migrate(ctx context.Context) error {
 	}{
 		{"users", "role", `ALTER TABLE users ADD COLUMN role TEXT NOT NULL DEFAULT 'user'`},
 		{"users", "status", `ALTER TABLE users ADD COLUMN status TEXT NOT NULL DEFAULT 'active'`},
+		{"users", "token_version", `ALTER TABLE users ADD COLUMN token_version INTEGER NOT NULL DEFAULT 0`},
 		{"words", "source", `ALTER TABLE words ADD COLUMN source TEXT NOT NULL DEFAULT 'seed'`},
 		{"words", "deleted", `ALTER TABLE words ADD COLUMN deleted INTEGER NOT NULL DEFAULT 0`},
 		{"grammar_points", "source", `ALTER TABLE grammar_points ADD COLUMN source TEXT NOT NULL DEFAULT 'seed'`},

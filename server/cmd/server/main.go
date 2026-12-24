@@ -38,6 +38,9 @@ func main() {
 	logger := newLogger(cfg.LogLevel)
 	if cfg.GeneratedSecret {
 		logger.Warn("SNOW_JWT_SECRET 未设置，已生成临时随机密钥；重启后已签发的 token 全部失效，生产环境请务必设置")
+	} else if config.WeakJWTSecret(cfg.JWTSecret) {
+		// Startup continues: only warn, and never log the secret itself.
+		logger.Warn("SNOW_JWT_SECRET 强度过低（少于 32 字节或仍为文档中的占位值），请更换为足够长的随机字符串")
 	}
 	if err := run(cfg, logger); err != nil {
 		logger.Error("server exited with error", "error", err)
@@ -98,10 +101,12 @@ func run(cfg *config.Config, logger *slog.Logger) error {
 
 	// Background wordbook translation enrichment. Enqueueing never blocks
 	// request handling; the worker fills missing translations from the online
-	// dictionary and caches them in word_translations.
+	// dictionary and caches them in word_translations. SNOW_ENRICH_RATE caps
+	// the dictionary lookups per hour (0 = unlimited) so that word collection
+	// cannot trigger unbounded third-party requests.
 	var enricher *enrich.Worker
 	if cfg.Enrich {
-		enricher = enrich.New(enrich.Options{Store: st, Logger: logger})
+		enricher = enrich.New(enrich.Options{Store: st, Logger: logger, LookupBudget: cfg.EnrichRate})
 		enricher.Start()
 		defer enricher.Close()
 		if err := enricher.Backfill(bootCtx); err != nil {

@@ -89,6 +89,21 @@
 
 > 已签发的 token 也会在每次请求时校验用户状态；被禁用或待审核的账号立即失效。
 
+### POST `/auth/change-password`（v0.5.1）
+
+需要登录。请求：
+
+```json
+{ "currentPassword": "当前密码", "newPassword": "新密码" }
+```
+
+- `newPassword`：8–128 位，否则 `400 BAD_REQUEST`。
+- 当前密码错误：`400 INVALID_CURRENT_PASSWORD`（"当前密码不正确"）。故意不返回 401，避免客户端把用户登出。
+- 成功：`200 { "token": "<新的 jwt>", "user": {...} }`。修改密码后旧 token 立即失效（包括本次请求所用的 token），客户端必须保存并改用新 token。
+- 与登录接口共用每 IP 限流。
+
+令牌失效规则（v0.5.1）：每个 token 携带签发时的账号 `token_version`；管理员重置密码或用户修改密码都会让该版本 +1，此前签发的所有 token 随即返回 `401 UNAUTHORIZED`。升级前签发的 token 没有版本号，按 0 处理，在该账号下次修改密码前继续有效。
+
 ### GET `/me`
 
 响应 `200`：
@@ -336,6 +351,8 @@
 ---
 
 ## 6. 打卡与统计
+
+客户端可在请求中带 `X-Timezone-Offset: <分钟>`（相对 UTC 的偏移，东为正，取值 -720–840；缺失或非法时按 UTC 计算）。打卡日期是客户端的本地日期，服务端据此在用户的本地日历中计算“今天”、连续打卡天数以及 `today` / `last7Days`（v0.5.1）；适用于 `POST /checkins`、`GET /checkins`、`GET /stats/summary` 与 `GET /me`。
 
 ### POST `/checkins`
 

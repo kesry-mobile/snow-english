@@ -62,6 +62,7 @@ server/
 | `SNOW_CORS_ORIGINS` | `*` | 逗号分隔的允许来源 |
 | `SNOW_SEED` | `true` | 是否启动时导入种子内容 |
 | `SNOW_LOGIN_RATE` | `20` | 每 IP 每分钟登录/注册次数上限（0 关闭） |
+| `SNOW_ENRICH_RATE` | `600` | 单词释义补全每小时最多的词典查询次数（0 不限制，v0.5.1） |
 | `SNOW_LOG_LEVEL` | `info` | `debug`/`info`/`warn`/`error` |
 
 ## 4. 启动流程

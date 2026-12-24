@@ -45,6 +45,9 @@ func TestDefaults(t *testing.T) {
 	if !cfg.Enrich {
 		t.Errorf("Enrich = false, want true by default")
 	}
+	if cfg.EnrichRate != 600 {
+		t.Errorf("EnrichRate = %d, want 600", cfg.EnrichRate)
+	}
 	if !cfg.GeneratedSecret {
 		t.Errorf("GeneratedSecret = false, want true when SNOW_JWT_SECRET is unset")
 	}
@@ -81,6 +84,7 @@ func TestOverrides(t *testing.T) {
 		"SNOW_ADMIN_PASSWORD":   "{{SECRET_srr2x3ab}}",
 		"SNOW_REGISTRATION_MODE": "approval",
 		"SNOW_ENRICH":            "false",
+		"SNOW_ENRICH_RATE":       "0",
 	}))
 	if err != nil {
 		t.Fatalf("FromEnv: %v", err)
@@ -118,6 +122,9 @@ func TestOverrides(t *testing.T) {
 	if cfg.Enrich {
 		t.Errorf("Enrich = true, want false")
 	}
+	if cfg.EnrichRate != 0 {
+		t.Errorf("EnrichRate = %d, want 0 (unlimited)", cfg.EnrichRate)
+	}
 }
 
 func TestInvalidValues(t *testing.T) {
@@ -131,6 +138,8 @@ func TestInvalidValues(t *testing.T) {
 		"bad log level":  {"SNOW_LOG_LEVEL": "trace"},
 		"bad registration mode": {"SNOW_REGISTRATION_MODE": "invite"},
 		"bad enrich":            {"SNOW_ENRICH": "maybe"},
+		"bad enrich rate":       {"SNOW_ENRICH_RATE": "many"},
+		"negative enrich rate": {"SNOW_ENRICH_RATE": "-1"},
 		"admin username without password": {"SNOW_ADMIN_USERNAME": "root_admin"},
 		"admin password without username": {"SNOW_ADMIN_PASSWORD": "{{SECRET_srr2x3ab}}"},
 	}
@@ -150,6 +159,53 @@ func TestZeroLoginRateAllowed(t *testing.T) {
 	}
 	if cfg.LoginRate != 0 {
 		t.Fatalf("LoginRate = %d, want 0", cfg.LoginRate)
+	}
+}
+
+func TestEnrichRateOverride(t *testing.T) {
+	cfg, err := FromEnv(envFrom(map[string]string{"SNOW_ENRICH_RATE": "150"}))
+	if err != nil {
+		t.Fatalf("FromEnv: %v", err)
+	}
+	if cfg.EnrichRate != 150 {
+		t.Fatalf("EnrichRate = %d, want 150", cfg.EnrichRate)
+	}
+}
+
+func TestWeakJWTSecret(t *testing.T) {
+	cases := map[string]bool{
+		"":                         true,
+		"short":                    true,
+		strings.Repeat("a", 31):    true,
+		strings.Repeat("a", 32):    false,
+		PlaceholderJWTSecret:       true,
+		PlaceholderJWTSecret + "x": false,
+	}
+	for secret, want := range cases {
+		if got := WeakJWTSecret(secret); got != want {
+			t.Errorf("WeakJWTSecret(%q) = %v, want %v", secret, got, want)
+		}
+	}
+
+	// A weak configured secret does not fail configuration loading; the
+	// placeholder is recognised even though it is longer than 32 bytes.
+	cfg, err := FromEnv(envFrom(map[string]string{"SNOW_JWT_SECRET": PlaceholderJWTSecret}))
+	if err != nil {
+		t.Fatalf("FromEnv(placeholder secret): %v", err)
+	}
+	if cfg.GeneratedSecret || cfg.JWTSecret != PlaceholderJWTSecret {
+		t.Fatalf("placeholder secret was not kept as configured: %+v", cfg.JWTSecret)
+	}
+	if !WeakJWTSecret(cfg.JWTSecret) {
+		t.Fatalf("placeholder secret must be reported as weak")
+	}
+	// A generated secret is never weak.
+	generated, err := FromEnv(envFrom(nil))
+	if err != nil {
+		t.Fatalf("FromEnv(): %v", err)
+	}
+	if WeakJWTSecret(generated.JWTSecret) {
+		t.Fatalf("generated secret reported as weak: %d bytes", len(generated.JWTSecret))
 	}
 }
 

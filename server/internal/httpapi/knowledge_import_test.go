@@ -291,6 +291,9 @@ func TestAdminKnowledgeImportLifecycle(t *testing.T) {
 	}
 	resp = env.do(http.MethodGet, "/api/v1/packs/knowledge-1/words", userToken, nil)
 	assertErrorCode(t, resp, http.StatusNotFound, "NOT_FOUND")
+	// Words of a draft import are not readable one by one either.
+	resp = env.do(http.MethodGet, "/api/v1/words/"+strconv.FormatInt(zephyr.WordID, 10), userToken, nil)
+	assertErrorCode(t, resp, http.StatusNotFound, "NOT_FOUND")
 	resp = env.do(http.MethodGet, "/api/v1/knowledge", userToken, nil)
 	assertStatus(t, resp, http.StatusOK)
 	if list := decodeBody[knowledgeListResp](t, resp.body); len(list.Items) != 0 {
@@ -358,6 +361,12 @@ func TestAdminKnowledgeImportLifecycle(t *testing.T) {
 	if len(packWords.Items) != 12 {
 		t.Fatalf("pack words = %d, want 12", len(packWords.Items))
 	}
+	// Once published the words are also readable individually.
+	resp = env.do(http.MethodGet, "/api/v1/words/"+strconv.FormatInt(zephyr.WordID, 10), userToken, nil)
+	assertStatus(t, resp, http.StatusOK)
+	if w := decodeBody[model.Word](t, resp.body); w.ID != zephyr.WordID || w.Headword != "zephyr" {
+		t.Fatalf("published import word = %+v, want zephyr (id %d)", w, zephyr.WordID)
+	}
 	resp = env.do(http.MethodGet, "/api/v1/content/manifest", userToken, nil)
 	assertStatus(t, resp, http.StatusOK)
 	manifest = decodeBody[manifestResponse](t, resp.body)
@@ -388,6 +397,7 @@ func TestAdminKnowledgeImportLifecycle(t *testing.T) {
 	}
 	resp = env.do(http.MethodGet, "/api/v1/packs/knowledge-1/words", userToken, nil)
 	assertErrorCode(t, resp, http.StatusNotFound, "NOT_FOUND")
+	assertErrorCode(t, env.do(http.MethodGet, "/api/v1/words/"+strconv.FormatInt(zephyr.WordID, 10), userToken, nil), http.StatusNotFound, "NOT_FOUND")
 	resp = env.do(http.MethodGet, "/api/v1/knowledge/1/sentences", userToken, nil)
 	assertErrorCode(t, resp, http.StatusNotFound, "NOT_FOUND")
 

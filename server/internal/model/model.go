@@ -96,7 +96,8 @@ func TextHash(text string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// User is an account. PasswordHash and UpdatedAt are never serialized.
+// User is an account. PasswordHash, TokenVersion and UpdatedAt are never
+// serialized.
 type User struct {
 	ID           int64  `json:"id"`
 	Username     string `json:"username"`
@@ -107,6 +108,10 @@ type User struct {
 	DailyGoal    int    `json:"dailyGoal"`
 	CreatedAt    string `json:"createdAt"`
 	UpdatedAt    string `json:"-"`
+	// TokenVersion is bumped whenever the password changes. A JWT is only
+	// accepted while its "ver" claim equals this value, so tokens issued
+	// before a password change stop working.
+	TokenVersion int `json:"-"`
 }
 
 // Definition is one sense of a word.
