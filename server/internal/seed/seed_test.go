@@ -395,3 +395,157 @@ func TestSeedProtectsAdminAndDeletedContent(t *testing.T) {
 		t.Fatalf("visible grammar after reseed = %d, want %d, err=%v", len(visibleGrammar), len(grammar)-1, err)
 	}
 }
+
+// A restart must not undo the version an admin edit applied.
+func TestSeedKeepsVersionsBumpedByEdits(t *testing.T) {
+	st := openStore(t)
+	ctx := context.Background()
+	if err := seed.Seed(ctx, st); err != nil {
+		t.Fatalf("Seed: %v", err)
+	}
+	if err := st.TouchPackVersion(ctx, "primary", "2026-12-24T08:00:00Z"); err != nil {
+		t.Fatalf("TouchPackVersion: %v", err)
+	}
+	if err := st.TouchGrammarVersion(ctx, "2026-12-24T08:00:00Z"); err != nil {
+		t.Fatalf("TouchGrammarVersion: %v", err)
+	}
+
+	if err := seed.Seed(ctx, st); err != nil {
+		t.Fatalf("reseed: %v", err)
+	}
+	pack, err := st.GetPack(ctx, "primary")
+	if err != nil {
+		t.Fatalf("GetPack: %v", err)
+	}
+	if pack.Version != "2026-12-24T08:00:00Z" {
+		t.Errorf("primary version after reseed = %q, want the admin edit kept", pack.Version)
+	}
+	gv, err := st.GetContentMeta(ctx, "grammar_version")
+	if err != nil || gv != "2026-12-24T08:00:00Z" {
+		t.Errorf("grammar_version after reseed = %q, %v, want the admin edit kept", gv, err)
+	}
+}
+
+// A release with a new embedded content version gives every pack and the
+// grammar set that version.
+func TestSeedNewContentVersionResetsVersions(t *testing.T) {
+	st := openStore(t)
+	ctx := context.Background()
+	version, err := seed.ContentVersion()
+	if err != nil {
+		t.Fatalf("ContentVersion: %v", err)
+	}
+	if err := seed.Seed(ctx, st); err != nil {
+		t.Fatalf("Seed: %v", err)
+	}
+	if err := st.TouchPackVersion(ctx, "primary", "2026-12-24T08:00:00Z"); err != nil {
+		t.Fatalf("TouchPackVersion: %v", err)
+	}
+	if err := st.TouchGrammarVersion(ctx, "2026-12-24T08:00:00Z"); err != nil {
+		t.Fatalf("TouchGrammarVersion: %v", err)
+	}
+	// The previous release applied an older content version.
+	if err := st.SetContentMeta(ctx, seed.SeedVersionKey, "2000-01-01.1", "2000-01-01T00:00:00Z"); err != nil {
+		t.Fatalf("SetContentMeta: %v", err)
+	}
+
+	if err := seed.Seed(ctx, st); err != nil {
+		t.Fatalf("reseed: %v", err)
+	}
+	pack, err := st.GetPack(ctx, "primary")
+	if err != nil {
+		t.Fatalf("GetPack: %v", err)
+	}
+	if pack.Version != version {
+		t.Errorf("primary version = %q, want the content version %q", pack.Version, version)
+	}
+	gv, err := st.GetContentMeta(ctx, "grammar_version")
+	if err != nil || gv != version {
+		t.Errorf("grammar_version = %q, %v, want %q", gv, err, version)
+	}
+}
+
+// A database seeded by a release in which admin edits did not change versions
+// gets a fresh version for the content an admin changed, once.
+func TestSeedRepairsVersionsFromBeforeTracking(t *testing.T) {
+	st := openStore(t)
+	ctx := context.Background()
+	version, err := seed.ContentVersion()
+	if err != nil {
+		t.Fatalf("ContentVersion: %v", err)
+	}
+	if err := seed.Seed(ctx, st); err != nil {
+		t.Fatalf("Seed: %v", err)
+	}
+
+	words, _, err := st.ListWords(ctx, "primary", nil, 0, 10000)
+	if err != nil || len(words) == 0 {
+		t.Fatalf("ListWords(primary) = %d words, %v", len(words), err)
+	}
+	edited := words[0]
+	edited.Definitions = []model.Definition{{Pos: "n.", Meaning: "管理员修订"}}
+	if _, err := st.UpdateAdminWord(ctx, edited.ID, edited, version, "2026-12-24T08:00:00Z"); err != nil {
+		t.Fatalf("UpdateAdminWord: %v", err)
+	}
+	grammar, _, err := st.ListGrammar(ctx, "primary", nil, 0, 1000)
+	if err != nil || len(grammar) == 0 {
+		t.Fatalf("ListGrammar(primary) = %d points, %v", len(grammar), err)
+	}
+	detail, err := st.GetAdminGrammar(ctx, grammar[0].ID)
+	if err != nil {
+		t.Fatalf("GetAdminGrammar: %v", err)
+	}
+	detail.Summary = "管理员修订"
+	if _, err := st.UpdateAdminGrammar(ctx, detail.ID, detail.GrammarPoint, version, "2026-12-24T08:00:00Z"); err != nil {
+		t.Fatalf("UpdateAdminGrammar: %v", err)
+	}
+	// Undo the version changes, as the previous release would have left them,
+	// and forget the applied content version.
+	if _, err := st.DB().ExecContext(ctx, `UPDATE word_packs SET version = ?`, version); err != nil {
+		t.Fatalf("reset pack versions: %v", err)
+	}
+	if err := st.SetContentMeta(ctx, "grammar_version", version, "2026-12-24T08:00:00Z"); err != nil {
+		t.Fatalf("reset grammar_version: %v", err)
+	}
+	if _, err := st.DB().ExecContext(ctx, `DELETE FROM content_meta WHERE key = ?`, seed.SeedVersionKey); err != nil {
+		t.Fatalf("delete applied version: %v", err)
+	}
+
+	if err := seed.Seed(ctx, st); err != nil {
+		t.Fatalf("reseed: %v", err)
+	}
+	pack, err := st.GetPack(ctx, "primary")
+	if err != nil {
+		t.Fatalf("GetPack: %v", err)
+	}
+	if pack.Version == version {
+		t.Errorf("primary version = %q, want a version that makes clients re-download the admin edit", pack.Version)
+	}
+	junior, err := st.GetPack(ctx, "junior")
+	if err != nil {
+		t.Fatalf("GetPack(junior): %v", err)
+	}
+	if junior.Version != version {
+		t.Errorf("junior version = %q, want the untouched content version %q", junior.Version, version)
+	}
+	gv, err := st.GetContentMeta(ctx, "grammar_version")
+	if err != nil || gv == version {
+		t.Errorf("grammar_version = %q, %v, want a version that makes clients refresh grammar", gv, err)
+	}
+
+	// The repair runs once: another seed run keeps the repaired versions.
+	repairedPack, repairedGrammar := pack.Version, gv
+	if err := seed.Seed(ctx, st); err != nil {
+		t.Fatalf("third seed: %v", err)
+	}
+	pack, err = st.GetPack(ctx, "primary")
+	if err != nil {
+		t.Fatalf("GetPack: %v", err)
+	}
+	if pack.Version != repairedPack {
+		t.Errorf("primary version changed from %q to %q on an unchanged reseed", repairedPack, pack.Version)
+	}
+	if gv, _ := st.GetContentMeta(ctx, "grammar_version"); gv != repairedGrammar {
+		t.Errorf("grammar_version changed from %q to %q on an unchanged reseed", repairedGrammar, gv)
+	}
+}

@@ -6,6 +6,7 @@ import (
 	"context"
 	"embed"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io/fs"
 	"reflect"
@@ -75,7 +76,11 @@ func ContentVersion() (string, error) {
 // advanced) when its content or version actually changed, so repeated runs on
 // an unchanged content set are no-ops and clients using `since` do not
 // re-download everything after a restart. The content_meta keys
-// "content_version" and "grammar_version" are updated to the content version.
+// "content_version" and "grammar_version" are updated to the content version
+// when the embedded content version changes (SeedVersionKey records the
+// previous one). In between, pack versions and grammar_version belong to the
+// admin UI and to seed rewrites, which bump them whenever content changes, so
+// a restart never undoes a bump and clients always re-download changed content.
 //
 // Admin-managed rows (source = 'admin') are never overwritten, and rows that
 // an admin soft-deleted (deleted = 1) are not restored by a reseed.
@@ -85,6 +90,14 @@ func Seed(ctx context.Context, st *store.Store) error {
 		return err
 	}
 	now := model.Now()
+	applied, err := st.GetContentMeta(ctx, SeedVersionKey)
+	if err != nil && !errors.Is(err, store.ErrNotFound) {
+		return err
+	}
+	// trackedBefore is false for a database seeded before versions were
+	// tracked; seedAdvanced is true when this release brings new content.
+	trackedBefore := !errors.Is(err, store.ErrNotFound)
+	seedAdvanced := applied != version
 
 	packSeeds, err := loadPacks()
 	if err != nil {
@@ -110,6 +123,10 @@ func Seed(ctx context.Context, st *store.Store) error {
 			UpdatedAt:   now,
 		}
 		seededPacks[p.Code] = true
+		if old, ok := packByCode[p.Code]; ok && !seedAdvanced {
+			// Keep a version that an admin edit bumped.
+			wp.Version = old.Version
+		}
 		if old, ok := packByCode[p.Code]; ok && packUnchanged(old, wp) {
 			continue
 		}
@@ -131,6 +148,7 @@ func Seed(ctx context.Context, st *store.Store) error {
 	}
 	sort.Strings(names)
 
+	changedPacks := map[string]bool{}
 	for _, name := range names {
 		if !strings.HasPrefix(name, "words_") || !strings.HasSuffix(name, ".json") {
 			continue
@@ -173,6 +191,7 @@ func Seed(ctx context.Context, st *store.Store) error {
 			if err := st.UpsertWord(ctx, mw); err != nil {
 				return err
 			}
+			changedPacks[packCode] = true
 		}
 	}
 
@@ -184,6 +203,7 @@ func Seed(ctx context.Context, st *store.Store) error {
 	if err != nil {
 		return err
 	}
+	grammarChanged := false
 	perLevelOrder := map[string]int{}
 	for _, g := range grammarSeeds {
 		perLevelOrder[g.Level]++
@@ -209,16 +229,56 @@ func Seed(ctx context.Context, st *store.Store) error {
 		if err := st.UpsertGrammarPoint(ctx, mg); err != nil {
 			return err
 		}
+		grammarChanged = true
 	}
 
-	if err := st.SetContentMeta(ctx, "content_version", version, now); err != nil {
-		return err
+	if seedAdvanced {
+		// New embedded content: every pack and the grammar set carry its version.
+		if err := st.SetContentMeta(ctx, "grammar_version", version, now); err != nil {
+			return err
+		}
+		if err := st.SetContentMeta(ctx, SeedVersionKey, version, now); err != nil {
+			return err
+		}
+	} else {
+		// Seed rows rewritten without a version change still reach clients.
+		for code := range changedPacks {
+			if err := st.TouchPackVersion(ctx, code, now); err != nil {
+				return err
+			}
+		}
+		if grammarChanged {
+			if err := st.TouchGrammarVersion(ctx, now); err != nil {
+				return err
+			}
+		}
 	}
-	if err := st.SetContentMeta(ctx, "grammar_version", version, now); err != nil {
+	if !trackedBefore {
+		// Before this release an admin edit changed neither the pack version
+		// nor grammar_version, so clients never downloaded such edits. Give
+		// the content an admin changed a fresh version once.
+		if _, err := st.TouchPacksWithAdminChanges(ctx, now); err != nil {
+			return err
+		}
+		changed, err := st.HasAdminGrammarChanges(ctx)
+		if err != nil {
+			return err
+		}
+		if changed {
+			if err := st.TouchGrammarVersion(ctx, now); err != nil {
+				return err
+			}
+		}
+	}
+	if err := st.SetContentMeta(ctx, "content_version", version, now); err != nil {
 		return err
 	}
 	return nil
 }
+
+// SeedVersionKey is the content_meta key recording the embedded content
+// version applied by the previous seed run.
+const SeedVersionKey = "seed_content_version"
 
 func loadPacks() ([]PackSeed, error) {
 	var packs []PackSeed

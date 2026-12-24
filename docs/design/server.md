@@ -95,7 +95,7 @@ server/
 - 每包至少 40 条（`cet4` 至少 80 条），字段完整（音标、词性、中文释义、例句、例句翻译）。
 - 语法点覆盖 `primary`/`junior`/`senior`/`cet4` 各至少 5 条，共 ≥ 20 条。
 - 内容版本：`seed/content_version.txt`，每次内容变更时更新（格式 `YYYY-MM-DD.N`）。
-- 导入逻辑：upsert 时以 `version` 标记；`content_meta` 更新 `content_version` 与 `grammar_version`。
+- 导入逻辑：upsert 时以 `version` 标记；`content_meta` 更新 `content_version`；`grammar_version` 与各词库包的 `version` 只在内容版本变化时（记录于 `content_meta.seed_content_version`）重置为内容版本，其余时间由后台编辑与种子改写递增（v0.5.1）。
 
 ## 8. 构建与镜像
 

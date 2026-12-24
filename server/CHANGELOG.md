@@ -3,6 +3,15 @@
 All notable changes to the Snow English server are documented here.
 Format based on [Keep a Changelog](https://keepachangelog.com/); versioning follows [SemVer](https://semver.org/).
 
+## [0.5.1] - 2026-12-24
+
+### Fixed
+
+- Admin edits now reach clients that already downloaded the content. Creating, updating (also when moving the word to another pack), restoring or deleting a word in the admin UI advances the `version` of the affected word pack(s), and creating, updating, restoring or deleting a grammar point advances `grammarVersion` in `GET /content/manifest`. Android re-downloads a pack or refreshes the grammar list only when these differ from the versions it stored, so before this fix such edits never appeared on the phone. The new versions are UTC timestamps that always move forward, so two edits within the same second still produce different versions.
+- The seed importer no longer resets every pack version and `grammar_version` to the embedded content version on each start. They are reset only when the embedded content version changes (recorded in `content_meta.seed_content_version`); seed rows rewritten without a version change now advance the versions of the packs they belong to.
+- One-time repair when upgrading: on the first start with this release, packs that hold admin-managed or admin-deleted words and, when it holds admin changes, the grammar set receive a fresh version, so edits made before this release are finally downloaded by clients.
+- `server/VERSION` bumped to `0.5.1`.
+
 ## [0.5.0] - 2026-12-24
 
 ### Added

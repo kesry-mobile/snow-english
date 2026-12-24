@@ -66,7 +66,7 @@ ALTER TABLE users ADD COLUMN status TEXT NOT NULL DEFAULT 'active';
 
 - 种子导入：`source='admin'` 的行不覆盖；`deleted=1` 的种子行不恢复（保持删除状态）；新种子行写入 `source='seed'`。
 - 所有面向客户端的查询（`/words`、`/packs/{code}/words`、`/grammar`）过滤 `deleted=0`。
-- 后台新增/编辑：写入 `source='admin'`、`deleted=0`、`version=contentVersion`；若同包同 headword（或同 level+title）已存在且被软删除，则恢复并更新。
+- 后台新增/编辑：写入 `source='admin'`、`deleted=0`、`version=contentVersion`；若同包同 headword（或同 level+title）已存在且被软删除，则恢复并更新。单词的新增 / 编辑 / 删除 / 恢复会更新所在词库包的 `version`，语法点的变更会更新 `grammar_version`，使已下载的客户端重新拉取（v0.5.1）。
 - 后台删除：置 `deleted=1`；同时删除该词的 `word_progress` 行（不删除单词本条目）。
 
 ## 4. 管理 API（`/api/v1/admin/*`，均需 admin JWT）

@@ -135,6 +135,9 @@ func (s *Store) CreateAdminWord(ctx context.Context, w model.Word, version, now 
 		if ierr != nil {
 			return model.AdminWord{}, fmt.Errorf("admin word id: %w", ierr)
 		}
+		if err := s.TouchPackVersion(ctx, w.PackCode, now); err != nil {
+			return model.AdminWord{}, err
+		}
 		return s.GetAdminWord(ctx, id)
 	case err != nil:
 		return model.AdminWord{}, fmt.Errorf("lookup admin word: %w", err)
@@ -147,6 +150,9 @@ func (s *Store) CreateAdminWord(ctx context.Context, w model.Word, version, now 
 			encodeJSON(nonNilSlice(w.Definitions)), encodeJSON(nonNilSlice(w.Phrases)), encodeJSON(nonNilSlice(w.Tags)),
 			clampDifficulty(w.Difficulty), w.AudioURL, version, now, existingID); uerr != nil {
 			return model.AdminWord{}, fmt.Errorf("restore admin word: %w", uerr)
+		}
+		if err := s.TouchPackVersion(ctx, w.PackCode, now); err != nil {
+			return model.AdminWord{}, err
 		}
 		return s.GetAdminWord(ctx, existingID)
 	}
@@ -162,8 +168,8 @@ func (s *Store) UpdateAdminWord(ctx context.Context, id int64, w model.Word, ver
 	if version == "" {
 		version = model.SourceAdmin
 	}
-	var existingID int64
-	if err := s.db.QueryRowContext(ctx, `SELECT id FROM words WHERE id = ?`, id).Scan(&existingID); err != nil {
+	var oldPack string
+	if err := s.db.QueryRowContext(ctx, `SELECT pack_code FROM words WHERE id = ?`, id).Scan(&oldPack); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return model.AdminWord{}, ErrNotFound
 		}
@@ -189,6 +195,15 @@ func (s *Store) UpdateAdminWord(ctx context.Context, id int64, w model.Word, ver
 		}
 		return model.AdminWord{}, fmt.Errorf("update admin word: %w", uerr)
 	}
+	// Both the pack the word left and the one it joined changed.
+	if err := s.TouchPackVersion(ctx, oldPack, now); err != nil {
+		return model.AdminWord{}, err
+	}
+	if w.PackCode != oldPack {
+		if err := s.TouchPackVersion(ctx, w.PackCode, now); err != nil {
+			return model.AdminWord{}, err
+		}
+	}
 	return s.GetAdminWord(ctx, id)
 }
 
@@ -208,8 +223,8 @@ func (s *Store) DeleteAdminWord(ctx context.Context, id int64, now string) error
 			_ = tx.Rollback()
 		}
 	}()
-	var existingID int64
-	if err := tx.QueryRowContext(ctx, `SELECT id FROM words WHERE id = ?`, id).Scan(&existingID); err != nil {
+	var packCode string
+	if err := tx.QueryRowContext(ctx, `SELECT pack_code FROM words WHERE id = ?`, id).Scan(&packCode); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return ErrNotFound
 		}
@@ -225,6 +240,9 @@ func (s *Store) DeleteAdminWord(ctx context.Context, id int64, now string) error
 		return fmt.Errorf("commit delete word: %w", err)
 	}
 	committed = true
+	if err := s.TouchPackVersion(ctx, packCode, now); err != nil {
+		return err
+	}
 	return nil
 }
 
@@ -324,6 +342,9 @@ func (s *Store) CreateAdminGrammar(ctx context.Context, g model.GrammarPoint, ve
 		if ierr != nil {
 			return model.AdminGrammarPoint{}, fmt.Errorf("admin grammar id: %w", ierr)
 		}
+		if err := s.TouchGrammarVersion(ctx, now); err != nil {
+			return model.AdminGrammarPoint{}, err
+		}
 		return s.GetAdminGrammar(ctx, id)
 	case err != nil:
 		return model.AdminGrammarPoint{}, fmt.Errorf("lookup admin grammar: %w", err)
@@ -335,6 +356,9 @@ func (s *Store) CreateAdminGrammar(ctx context.Context, g model.GrammarPoint, ve
 			g.Summary, encodeJSON(nonNilSlice(g.Sections)), encodeJSON(nonNilSlice(g.Examples)),
 			encodeJSON(nonNilSlice(g.Tips)), version, now, existingID); uerr != nil {
 			return model.AdminGrammarPoint{}, fmt.Errorf("restore admin grammar: %w", uerr)
+		}
+		if err := s.TouchGrammarVersion(ctx, now); err != nil {
+			return model.AdminGrammarPoint{}, err
 		}
 		return s.GetAdminGrammar(ctx, existingID)
 	}
@@ -376,6 +400,9 @@ func (s *Store) UpdateAdminGrammar(ctx context.Context, id int64, g model.Gramma
 		}
 		return model.AdminGrammarPoint{}, fmt.Errorf("update admin grammar: %w", uerr)
 	}
+	if err := s.TouchGrammarVersion(ctx, now); err != nil {
+		return model.AdminGrammarPoint{}, err
+	}
 	return s.GetAdminGrammar(ctx, id)
 }
 
@@ -393,6 +420,9 @@ func (s *Store) DeleteAdminGrammar(ctx context.Context, id int64, now string) er
 	}
 	if _, err := s.db.ExecContext(ctx, `UPDATE grammar_points SET deleted = 1, updated_at = ? WHERE id = ?`, now, id); err != nil {
 		return fmt.Errorf("soft delete grammar: %w", err)
+	}
+	if err := s.TouchGrammarVersion(ctx, now); err != nil {
+		return err
 	}
 	return nil
 }

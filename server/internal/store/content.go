@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/kesry-mobile/snow-english/server/internal/model"
 )
@@ -427,4 +428,104 @@ func (s *Store) SetContentMeta(ctx context.Context, key, value, updatedAt string
 		return fmt.Errorf("set content meta %s: %w", key, err)
 	}
 	return nil
+}
+
+// nextContentVersion returns the version to store after a content change: it
+// is now, or one second past current when current is a timestamp that is not
+// older than now. Clients compare versions to decide whether to download a
+// pack again, so two edits within the same second must still produce different
+// values. A current version that is not a timestamp (the embedded content
+// version) is simply replaced.
+func nextContentVersion(current, now string) string {
+	if now == "" {
+		now = model.Now()
+	}
+	if t, err := model.ParseTime(current); err == nil {
+		if n, err := model.ParseTime(now); err == nil && !n.After(t) {
+			return model.FormatTime(t.Add(time.Second))
+		}
+	}
+	return now
+}
+
+// TouchPackVersion gives the pack with the given code a new version (see
+// nextContentVersion) and refreshes its updated_at, so clients that already
+// downloaded the pack fetch the changed words. A pack that does not exist is
+// ignored.
+func (s *Store) TouchPackVersion(ctx context.Context, code, now string) error {
+	if now == "" {
+		now = model.Now()
+	}
+	var current string
+	err := s.db.QueryRowContext(ctx, `SELECT COALESCE(version, '') FROM word_packs WHERE code = ?`, code).Scan(&current)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("select pack version %s: %w", code, err)
+	}
+	if _, err := s.db.ExecContext(ctx,
+		`UPDATE word_packs SET version = ?, updated_at = ? WHERE code = ?`,
+		nextContentVersion(current, now), now, code); err != nil {
+		return fmt.Errorf("touch pack version %s: %w", code, err)
+	}
+	return nil
+}
+
+// TouchGrammarVersion gives the grammar set a new content_meta.grammar_version
+// (see nextContentVersion) so clients fetch the changed grammar points.
+func (s *Store) TouchGrammarVersion(ctx context.Context, now string) error {
+	if now == "" {
+		now = model.Now()
+	}
+	current, err := s.GetContentMeta(ctx, "grammar_version")
+	if err != nil && !errors.Is(err, ErrNotFound) {
+		return err
+	}
+	return s.SetContentMeta(ctx, "grammar_version", nextContentVersion(current, now), now)
+}
+
+// TouchPacksWithAdminChanges advances the version of every pack that holds
+// admin-managed or admin-deleted words. It returns how many packs it touched.
+func (s *Store) TouchPacksWithAdminChanges(ctx context.Context, now string) (int, error) {
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT DISTINCT pack_code FROM words WHERE COALESCE(source, 'seed') = 'admin' OR COALESCE(deleted, 0) = 1`)
+	if err != nil {
+		return 0, fmt.Errorf("list packs with admin changes: %w", err)
+	}
+	var codes []string
+	for rows.Next() {
+		var code string
+		if err := rows.Scan(&code); err != nil {
+			_ = rows.Close()
+			return 0, fmt.Errorf("scan pack with admin changes: %w", err)
+		}
+		codes = append(codes, code)
+	}
+	if err := rows.Err(); err != nil {
+		_ = rows.Close()
+		return 0, fmt.Errorf("iterate packs with admin changes: %w", err)
+	}
+	// Release the connection before the updates below (the pool has one).
+	_ = rows.Close()
+	touched := 0
+	for _, code := range codes {
+		if err := s.TouchPackVersion(ctx, code, now); err != nil {
+			return touched, err
+		}
+		touched++
+	}
+	return touched, nil
+}
+
+// HasAdminGrammarChanges reports whether any grammar point is admin-managed or
+// soft-deleted.
+func (s *Store) HasAdminGrammarChanges(ctx context.Context) (bool, error) {
+	var n int
+	if err := s.db.QueryRowContext(ctx,
+		`SELECT COUNT(*) FROM grammar_points WHERE COALESCE(source, 'seed') = 'admin' OR COALESCE(deleted, 0) = 1`).
+		Scan(&n); err != nil {
+		return false, fmt.Errorf("count admin grammar changes: %w", err)
+	}
+	return n > 0, nil
 }

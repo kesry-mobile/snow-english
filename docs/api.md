@@ -134,6 +134,8 @@
 }
 ```
 
+版本约定（v0.5.1）：`packs[].version` 是各词库包自己的版本，客户端（Android）只在它与已下载的版本不同时重新下载该词库包；`grammarVersion` 变化时客户端刷新语法列表。管理后台新增 / 修改 / 删除 / 恢复单词会更新所在词库包的 `version`（移动到其他词库包时两个包都会更新），新增 / 修改 / 删除 / 恢复语法点会更新 `grammarVersion`。这些版本是单调递增的 UTC 时间戳；内置内容升级（`content_version.txt` 变化）时统一重置为新的内容版本。
+
 ### GET `/packs/{code}/words?since=<RFC3339>&cursor=<opaque>&limit=<1-500>`
 
 - `since`：可选，仅返回 `updatedAt > since` 的单词。

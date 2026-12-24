@@ -1062,6 +1062,22 @@ func TestAdminContentManagement(t *testing.T) {
 	admin := env.createAdmin("root_admin", testPassword)
 	alice := env.register("alice", "Alice")
 	version := seedVersion(t)
+	primaryVersion := func() string {
+		t.Helper()
+		manifest := decodeBody[manifestResponse](t, env.do(http.MethodGet, "/api/v1/content/manifest", alice.Token, nil).body)
+		for _, p := range manifest.Packs {
+			if p.Code == "primary" {
+				return p.Version
+			}
+		}
+		t.Fatalf("primary pack missing from manifest")
+		return ""
+	}
+	grammarVersion := func() string {
+		t.Helper()
+		manifest := decodeBody[manifestResponse](t, env.do(http.MethodGet, "/api/v1/content/manifest", alice.Token, nil).body)
+		return manifest.GrammarVersion
+	}
 
 	// ---- packs ----
 	resp := env.do(http.MethodGet, "/api/v1/admin/packs", admin.Token, nil)
@@ -1161,6 +1177,11 @@ func TestAdminContentManagement(t *testing.T) {
 	}
 	if got := primaryCount(); got != 51 {
 		t.Fatalf("manifest primary wordCount after create = %d, want 51", got)
+	}
+	// The pack version changes so clients that already downloaded the pack
+	// download it again and receive the new word.
+	if got := primaryVersion(); got == version {
+		t.Errorf("primary pack version = %q after an admin created a word, want a change from %q", got, version)
 	}
 	adminSearch := decodeBody[adminWordsResp](t, env.do(http.MethodGet, withQuery("/api/v1/admin/words", map[string]string{"pack": "primary", "q": "zzztest"}), admin.Token, nil).body)
 	if len(adminSearch.Items) != 1 || adminSearch.Items[0].ID != wordID || adminSearch.Items[0].Source != model.SourceAdmin {
@@ -1333,6 +1354,10 @@ func TestAdminContentManagement(t *testing.T) {
 		t.Fatalf("manifest grammarCount after create = %d, want 29", got)
 	}
 	assertErrorCode(t, env.do(http.MethodPost, "/api/v1/admin/grammar", admin.Token, newGrammar), http.StatusConflict, "CONFLICT")
+	// grammarVersion changes so clients refresh the grammar list.
+	if got := grammarVersion(); got == version {
+		t.Errorf("grammarVersion = %q after an admin created a grammar point, want a change from %q", got, version)
+	}
 
 	// Create validation.
 	badGrammar := []map[string]any{
