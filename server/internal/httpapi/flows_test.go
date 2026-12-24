@@ -734,12 +734,19 @@ func TestCheckinsFollowClientTimezone(t *testing.T) {
 	}
 
 	// Without the header the server evaluates the check-ins against the UTC
-	// calendar, which is what used to hide the local-today check-in.
+	// calendar, which is what used to hide the local-today check-in. When the
+	// local date is ahead, only the local-yesterday check-in (= UTC today)
+	// counts and the streak is 1; when the local date lags behind, UTC today has
+	// no check-in and the streak runs through yesterday and the day before.
+	wantStreak := 2
+	if utcToday == localYesterday {
+		wantStreak = 1
+	}
 	resp = env.do(http.MethodGet, "/api/v1/stats/summary", auth.Token, nil)
 	assertStatus(t, resp, http.StatusOK)
 	summary = decodeBody[model.StatsSummary](t, resp.body)
-	if summary.Last7Days[6].Date != utcToday || summary.Streak != 1 {
-		t.Fatalf("UTC summary = today %s streak %d, want %s and 1", summary.Last7Days[6].Date, summary.Streak, utcToday)
+	if summary.Last7Days[6].Date != utcToday || summary.Streak != wantStreak {
+		t.Fatalf("UTC summary = today %s streak %d, want %s and %d", summary.Last7Days[6].Date, summary.Streak, utcToday, wantStreak)
 	}
 	// When the local date is ahead, the UTC "today" is the local yesterday
 	// (learned 5); when it lags behind, the UTC "today" has no check-in.
