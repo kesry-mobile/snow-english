@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "雪英语 · 划词翻译与生词本",
-  "version": "0.3.4",
-  "description": "免费划词翻译、整页双语对照翻译，一键收藏生词并同步到雪英语服务端。",
+  "version": "0.4.0",
+  "description": "免费划词翻译、整页翻译（双语对照/仅译文），一键收藏生词并同步到雪英语服务端。",
   "minimum_chrome_version": "120",
   "permissions": ["storage", "contextMenus", "alarms", "activeTab", "scripting"],
   "host_permissions": ["<all_urls>"],

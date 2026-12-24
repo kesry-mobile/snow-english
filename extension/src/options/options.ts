@@ -13,6 +13,7 @@ import type {
   LastSync,
   LoginResult,
   Message,
+  PageDisplay,
   ProviderSetting,
   Result,
   Settings,
@@ -52,6 +53,7 @@ const els = {
   targetLang: byId<HTMLSelectElement>('target-lang'),
   provider: byId<HTMLSelectElement>('provider'),
   bilingualStyle: byId<HTMLSelectElement>('bilingual-style'),
+  pageDisplay: byId<HTMLSelectElement>('page-display'),
   syncInterval: byId<HTMLInputElement>('sync-interval'),
   selectionButton: byId<HTMLInputElement>('selection-button'),
   saveSettingsBtn: byId<HTMLButtonElement>('save-settings-btn'),
@@ -158,6 +160,7 @@ function fillForm(settings: Settings): void {
   els.targetLang.value = settings.targetLang;
   els.provider.value = settings.provider;
   els.bilingualStyle.value = settings.bilingualStyle;
+  els.pageDisplay.value = settings.pageDisplay;
   els.syncInterval.value = String(settings.syncIntervalMin);
   els.selectionButton.checked = settings.selectionButton;
 }
@@ -328,6 +331,7 @@ function readForm(): { settings?: Partial<Settings>; error?: string } {
     targetLang: els.targetLang.value as TargetLang,
     provider: els.provider.value as ProviderSetting,
     bilingualStyle: els.bilingualStyle.value as BilingualStyle,
+    pageDisplay: els.pageDisplay.value as PageDisplay,
     syncIntervalMin: interval,
     selectionButton: els.selectionButton.checked,
   };

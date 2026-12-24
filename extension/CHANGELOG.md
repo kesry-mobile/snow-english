@@ -3,6 +3,22 @@
 All notable changes to the Snow English Chrome extension are documented here.
 Format based on [Keep a Changelog](https://keepachangelog.com/); versioning follows [SemVer](https://semver.org/).
 
+## [0.4.0] - 2026-12-24
+
+### Added
+
+- 整页翻译新增「仅译文（保留译文）」显示方式：用译文替换段落原文，只保留译文；原文 HTML 存入 `data-snow-orig-html`，点「恢复原文」可完整还原（v0.4.0）。
+- 弹窗整页面板新增「双语对照 / 仅译文」切换（保存到设置 `pageDisplay`），已翻译或翻译中的页面切换时自动恢复并重译；设置页同步新增「整页译文显示方式」下拉框。
+- 含图片、媒体或表单控件的段落自动回退为双语对照，避免替换原文时丢失图片/控件。
+- `translatePage` 消息支持携带 `display` 覆盖当前设置，`PageState` / `PageProgress` 增加 `display` 字段。
+- `settings.test.ts` 覆盖 `pageDisplay` 的默认值与合法性校验。
+
+### Changed
+
+- 弹窗/设置页文案由「整页双语翻译」改为「整页翻译」（同时支持双语对照与仅译文）。
+- 强制重新翻译时先中止正在运行的翻译，再整体恢复并重译。
+- 版本提升到 0.4.0（`manifest.json` / `package.json` / 设置页与弹窗版本号）。
+
 ## [0.3.4] - 2026-12-23
 
 ### Fixed

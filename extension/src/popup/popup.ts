@@ -14,7 +14,9 @@ import type {
   BilingualStyle,
   LastSync,
   Message,
+  PageDisplay,
   PageState,
+  Settings,
   Result,
   SavePassageResult,
   StatusData,
@@ -26,7 +28,7 @@ import type {
 } from '../shared/types';
 
 /**
- * Popup：账号/同步状态、快速翻译、整页双语翻译控制。
+ * Popup：账号/同步状态、快速翻译、整页翻译（双语对照/仅译文）控制。
  * 通过 chrome.runtime.sendMessage 与 background 通信；整页翻译进度由 background 转发。
  */
 
@@ -56,6 +58,8 @@ const els = {
   quickAutoStatus: byId<HTMLParagraphElement>('quick-auto-status'),
   pagePill: byId<HTMLSpanElement>('page-pill'),
   pageDetail: byId<HTMLParagraphElement>('page-detail'),
+  pageDisplayBilingual: byId<HTMLButtonElement>('page-display-bilingual'),
+  pageDisplayOnly: byId<HTMLButtonElement>('page-display-only'),
   pageToggle: byId<HTMLInputElement>('page-toggle'),
   pageProgress: byId<HTMLDivElement>('page-progress'),
   pageProgressBar: byId<HTMLDivElement>('page-progress-bar'),
@@ -342,7 +346,7 @@ async function autoSaveQuickTranslation(
 }
 
 // ---------------------------------------------------------------------------
-// 整页双语翻译
+// 整页翻译（双语对照 / 仅译文）
 // ---------------------------------------------------------------------------
 
 function isToggleOn(state: PageState): boolean {
@@ -382,6 +386,17 @@ function renderQuickAutoSaveStatus(): void {
   setMessage(els.quickAutoStatus, view.text, view.kind);
 }
 
+function selectedPageDisplay(): PageDisplay {
+  return pageState?.display ?? statusData?.settings.pageDisplay ?? 'bilingual';
+}
+
+function renderPageDisplayButtons(display: PageDisplay, disabled = false): void {
+  els.pageDisplayBilingual.setAttribute('aria-pressed', String(display === 'bilingual'));
+  els.pageDisplayOnly.setAttribute('aria-pressed', String(display === 'translationOnly'));
+  els.pageDisplayBilingual.disabled = disabled;
+  els.pageDisplayOnly.disabled = disabled;
+}
+
 function renderPageState(): void {
   if (pageUnavailable || !pageState) {
     setPill(els.pagePill, '不可用', 'muted');
@@ -393,12 +408,16 @@ function renderPageState(): void {
     els.pageTranslate.disabled = true;
     els.pageStop.disabled = true;
     els.pageRestore.disabled = true;
+    renderPageDisplayButtons(selectedPageDisplay(), true);
     setMessage(els.pageAutoStatus, '自动保存：—', 'muted');
     return;
   }
 
   const state = pageState;
   const styleLabel = state.style === 'inline' ? '行内追加' : '原文下方';
+  const display: PageDisplay = state.display ?? statusData?.settings.pageDisplay ?? 'bilingual';
+  const displayLabel = display === 'translationOnly' ? '仅译文' : '双语对照';
+  renderPageDisplayButtons(display);
   renderPageAutoSaveStatus(state);
   els.pageToggle.disabled = false;
   els.pageToggle.checked = isToggleOn(state);
@@ -409,7 +428,10 @@ function renderPageState(): void {
   switch (state.state) {
     case 'idle':
       setPill(els.pagePill, '未翻译', 'muted');
-      els.pageDetail.textContent = `译文将显示在${styleLabel}（并发 3 段，可在设置中修改样式）`;
+      els.pageDetail.textContent =
+        display === 'translationOnly'
+          ? '译文将替换原文显示（仅译文，并发 3 段）'
+          : `译文将显示在${styleLabel}（双语对照，并发 3 段，可在设置中修改样式）`;
       els.pageTranslate.textContent = '翻译整页';
       els.pageTranslate.disabled = false;
       els.pageStop.disabled = true;
@@ -425,7 +447,7 @@ function renderPageState(): void {
       break;
     case 'translated':
       setPill(els.pagePill, '已翻译', 'ok');
-      els.pageDetail.textContent = `已翻译 ${state.translatedCount} 段${state.failed > 0 ? ` · 失败 ${state.failed}` : ''}（${styleLabel}）`;
+      els.pageDetail.textContent = `已翻译 ${state.translatedCount} 段${state.failed > 0 ? ` · 失败 ${state.failed}` : ''}（${displayLabel}${display === 'bilingual' ? ` · ${styleLabel}` : ''}）`;
       els.pageTranslate.textContent = '重新翻译';
       els.pageTranslate.disabled = false;
       els.pageStop.disabled = true;
@@ -473,6 +495,7 @@ async function handlePageTranslate(): Promise<void> {
     type: 'translatePage',
     tabId: activeTabId,
     force,
+    display: selectedPageDisplay(),
   });
   if (!result.ok) {
     setMessage(els.pageMessage, result.error.message, 'error');
@@ -505,6 +528,7 @@ async function handlePageToggle(): Promise<void> {
       type: 'translatePage',
       tabId: activeTabId,
       force,
+      display: selectedPageDisplay(),
     });
     if (!result.ok) {
       setMessage(els.pageMessage, result.error.message, 'error');
@@ -539,11 +563,52 @@ async function handlePageToggle(): Promise<void> {
     total: 0,
     failed: 0,
     style,
+    display: selectedPageDisplay(),
     translatedCount: 0,
     autoSaveStatus: 'none',
   };
   pageAutoSaveObservedAt = 0;
   pageUnavailable = false;
+  renderPageState();
+}
+
+async function handlePageDisplayChange(display: PageDisplay): Promise<void> {
+  if (activeTabId === null) return;
+  hideMessage(els.pageMessage);
+  const saved = await safeSend<Settings>({ type: 'saveSettings', settings: { pageDisplay: display } });
+  if (!saved.ok) {
+    setMessage(els.pageMessage, saved.error.message, 'error');
+    return;
+  }
+  if (statusData) statusData = { ...statusData, settings: saved.data };
+  if (pageUnavailable) {
+    renderPageState();
+    return;
+  }
+  if (!pageState) {
+    await refreshPageState();
+    return;
+  }
+  const hasTranslation = pageState.state !== 'idle' || pageState.translatedCount > 0;
+  if (hasTranslation) {
+    const result = await safeSend<TranslatePagePayload>({
+      type: 'translatePage',
+      tabId: activeTabId,
+      force: true,
+      display,
+    });
+    if (!result.ok) {
+      setMessage(els.pageMessage, result.error.message, 'error');
+      renderPageState();
+      return;
+    }
+    pageUnavailable = false;
+    pageState = result.data.state;
+    pageAutoSaveObservedAt = 0;
+    renderPageState();
+    return;
+  }
+  if (pageState) pageState = { ...pageState, display };
   renderPageState();
 }
 
@@ -576,6 +641,7 @@ async function handlePageRestore(): Promise<void> {
     total: 0,
     failed: 0,
     style,
+    display: selectedPageDisplay(),
     translatedCount: 0,
     autoSaveStatus: 'none',
   };
@@ -714,6 +780,7 @@ function handleRuntimeMessage(rawMessage: unknown): boolean {
     total: message.total,
     failed: message.failed,
     style: message.style ?? previous?.style ?? statusData?.settings.bilingualStyle ?? 'below',
+    display: message.display ?? previous?.display ?? statusData?.settings.pageDisplay ?? 'bilingual',
     translatedCount:
       message.translatedCount ?? (message.state === 'idle' ? 0 : (previous?.translatedCount ?? 0)),
     autoSaveStatus: nextAuto,
@@ -752,6 +819,12 @@ function bindEvents(): void {
   });
   els.pageRestore.addEventListener('click', () => {
     void handlePageRestore();
+  });
+  els.pageDisplayBilingual.addEventListener('click', () => {
+    void handlePageDisplayChange('bilingual');
+  });
+  els.pageDisplayOnly.addEventListener('click', () => {
+    void handlePageDisplayChange('translationOnly');
   });
   els.checkUpdate.addEventListener('click', () => {
     void handleCheckUpdate();

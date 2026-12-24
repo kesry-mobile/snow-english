@@ -14,6 +14,9 @@ export type TargetLang = 'zh-Hans' | 'zh-Hant' | 'en' | 'ja' | 'ko';
 
 export type BilingualStyle = 'below' | 'inline';
 
+/** 整页译文显示方式：双语对照（原文+译文）或仅译文（替换原文，保留译文）。 */
+export type PageDisplay = 'bilingual' | 'translationOnly';
+
 /** 可注入的 fetch 签名（测试里用 mock 替换）。 */
 export type FetchLike = (input: string, init?: RequestInit) => Promise<Response>;
 
@@ -28,6 +31,7 @@ export interface Settings {
   targetLang: TargetLang;
   provider: ProviderSetting;
   bilingualStyle: BilingualStyle;
+  pageDisplay: PageDisplay;
   syncIntervalMin: number;
   selectionButton: boolean;
 }
@@ -358,6 +362,7 @@ export interface PageState {
   total: number;
   failed: number;
   style: BilingualStyle;
+  display: PageDisplay;
   translatedCount: number;
   /** 整页翻译完成/停止后的自动保存状态（v0.3.0）。 */
   autoSaveStatus?: AutoSaveStatus;
@@ -372,6 +377,7 @@ export interface PageProgress {
   total: number;
   failed: number;
   style?: BilingualStyle;
+  display?: PageDisplay;
   translatedCount?: number;
   autoSaveStatus?: AutoSaveStatus;
 }
@@ -396,7 +402,7 @@ export interface TranslatePagePayload {
 
 export type Message =
   | { type: 'translate'; text: string; from?: string; to?: string; provider?: ProviderSetting }
-  | { type: 'translatePage'; tabId?: number; force?: boolean }
+  | { type: 'translatePage'; tabId?: number; force?: boolean; display?: PageDisplay }
   | { type: 'pageState'; tabId?: number }
   | { type: 'stopPage'; tabId?: number }
   | { type: 'restorePage'; tabId?: number }

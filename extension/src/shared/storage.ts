@@ -4,6 +4,7 @@ import {
   MAX_QUEUE_SIZE,
   MAX_SYNC_INTERVAL_MIN,
   MIN_SYNC_INTERVAL_MIN,
+  PAGE_DISPLAYS,
   PROVIDER_SETTINGS,
   STORAGE_KEYS,
   TARGET_LANGS,
@@ -63,6 +64,12 @@ export function sanitizeSettings(raw: unknown): Settings {
   }
   if (input.bilingualStyle === 'below' || input.bilingualStyle === 'inline') {
     settings.bilingualStyle = input.bilingualStyle;
+  }
+  if (
+    typeof input.pageDisplay === 'string' &&
+    (PAGE_DISPLAYS as readonly string[]).includes(input.pageDisplay)
+  ) {
+    settings.pageDisplay = input.pageDisplay as Settings['pageDisplay'];
   }
   if (typeof input.selectionButton === 'boolean') settings.selectionButton = input.selectionButton;
   if (typeof input.syncIntervalMin === 'number' && Number.isFinite(input.syncIntervalMin)) {

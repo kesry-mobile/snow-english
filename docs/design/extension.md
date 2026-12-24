@@ -3,7 +3,7 @@
 ## 1. 目标与约束
 
 - Chrome Manifest V3；兼容 Chrome/Edge（Chromium 120+）。
-- 功能：划词翻译、整页双语对照翻译、右键菜单、翻译结果保存到单词本、离线暂存与同步。
+- 功能：划词翻译、整页翻译（双语对照 / 仅译文）、右键菜单、翻译结果保存到单词本、离线暂存与同步。
 - 翻译免费、无需 API Key：必应免费接口 → 有道免费接口 → MyMemory → Chrome 内置翻译 API（138+，可用时）。
 - 技术：TypeScript + esbuild + vitest，无 UI 框架。
 - 版本：`manifest.json` 的 `version` 为唯一来源；`package.json` 保持一致。
@@ -22,7 +22,7 @@ extension/
 │   └── gen-icons.mjs        # 生成 16/32/48/128 PNG 图标（纯 Node，无外部依赖）
 ├── src/
 │   ├── background.ts        # Service Worker：消息路由、翻译源调度、同步、alarms、右键菜单
-│   ├── content.ts           # 划词悬浮按钮/译文卡片、整页双语翻译
+│   ├── content.ts           # 划词悬浮按钮/译文卡片、整页翻译
 │   ├── content.css          # 内容脚本样式（以字符串注入或通过 manifest css）
 │   ├── popup/
 │   │   ├── popup.html / popup.css / popup.ts
@@ -54,7 +54,7 @@ extension/
   "manifest_version": 3,
   "name": "雪英语 · 划词翻译与生词本",
   "version": "0.1.0",
-  "description": "免费划词翻译、整页双语对照翻译，一键收藏生词并同步到雪英语服务端。",
+  "description": "免费划词翻译、整页翻译（双语对照/仅译文），一键收藏生词并同步到雪英语服务端。",
   "permissions": ["storage", "contextMenus", "alarms", "activeTab", "scripting"],
   "host_permissions": ["<all_urls>"],
   "background": { "service_worker": "background.js", "type": "module" },
@@ -152,14 +152,17 @@ type Message =
 - 卡片支持 Esc 关闭、点击外部关闭、深色页面自适应（CSS `prefers-color-scheme`）。
 - 加入单词本：发送 `saveWord`；返回"已保存/已暂存"提示。
 
-## 8. 整页双语翻译（content.ts）
+## 8. 整页翻译（content.ts）
 
 - 入口：popup 按钮、右键菜单"翻译整页"、快捷键（可选）。
 - 收集可翻译块：`p, li, h1..h6, td, th, blockquote, figcaption, div`（仅含直接文本子节点且文本非空、非纯数字/符号、长度 ≥ 2），跳过 `script/style/code/pre/textarea/[contenteditable]` 与已翻译元素。
-- 每块：记录原文（`data-snow-orig`），插入译文节点：
-  - `bilingualStyle=below`：在块元素后插入 `<div class="snow-trans-block" data-snow-trans="1">译文</div>`。
-  - `bilingualStyle=inline`：在块内末尾追加 `<span class="snow-trans-inline">（译文）</span>`。
-- 状态：`translated` / `idle`；再次触发或点击"恢复原文"时移除译文节点、恢复 `textContent`、清除标记。
+- 每块：记录原文（`data-snow-orig`）与译文（`data-snow-trans-text`），按显示方式渲染：
+  - 双语对照 `pageDisplay=bilingual`：保留原文并插入译文节点（`bilingualStyle` 决定位置）
+    - `below`：在块元素后插入 `<div class="snow-trans-block" data-snow-trans="1">译文</div>`。
+    - `inline`：在块内末尾追加 `<span class="snow-trans-inline">（译文）</span>`。
+  - 仅译文 `pageDisplay=translationOnly`：把块内文本替换为译文（`data-snow-display="translationOnly"`），原 HTML 存入 `data-snow-orig-html`；含图片/媒体/表单控件的块自动回退为双语对照。
+- 状态：`translated` / `idle`；再次触发或点击"恢复原文"时移除译文节点、按 `data-snow-orig-html` 还原原文、清除标记。
+- 显示方式在 popup 与设置页切换（`pageDisplay`），切换时自动恢复并重译；`translatePage` 消息可携带 `display` 覆盖当前设置。
 - 页面进度：向 popup 广播 `{type:'pageProgress', done, total, failed}`（`chrome.runtime.sendMessage`）。
 - 使用 `AbortController` 支持"停止翻译"。
 - 动态内容不自动翻译；提供"重新扫描"按钮。

@@ -18,6 +18,7 @@ import type {
   AutoSaveStatus,
   BilingualStyle,
   Message,
+  PageDisplay,
   PagePassagePayload,
   PageProgress,
   PageState,
@@ -36,7 +37,7 @@ import { ProviderError } from './shared/types';
 /**
  * 雪英语内容脚本：
  * 1. 划词翻译：mouseup 显示悬浮按钮 → 译文卡片（原文/译文/复制/朗读/关闭），翻译成功后自动保存 passage；
- * 2. 整页双语对照翻译：收集块级元素，并发 3 翻译，below/inline 两种插入方式，可停止/恢复/重新翻译；
+ * 2. 整页翻译：收集块级元素，并发 3 翻译，支持双语对照（below/inline）与仅译文（替换原文、可恢复），可停止/恢复/重新翻译；
  * 3. 响应 background 转发的消息（整页翻译、右键菜单、Chrome 内置翻译）。
  *
  * 所有 UI 放在 Shadow DOM 中（宿主 #snow-english-root），避免页面样式污染；
@@ -89,6 +90,7 @@ interface PageRun {
   done: number;
   failed: number;
   style: BilingualStyle;
+  display: PageDisplay;
   finished: boolean;
 }
 
@@ -112,6 +114,7 @@ let lastPageState: PageState = {
   total: 0,
   failed: 0,
   style: 'below',
+  display: 'bilingual',
   translatedCount: 0,
   autoSaveStatus: 'none',
 };
@@ -644,7 +647,7 @@ function speakCurrentCard(): void {
 }
 
 // ---------------------------------------------------------------------------
-// 整页双语翻译
+// 整页翻译（双语对照 / 仅译文）
 // ---------------------------------------------------------------------------
 
 const BLOCK_SELECTOR = 'p, li, h1, h2, h3, h4, h5, h6, td, th, blockquote, figcaption, div';
@@ -790,17 +793,36 @@ function collectTranslatableBlocks(): Element[] {
   return blocks;
 }
 
+/** 仅译文模式下能否安全替换：含图片/媒体/表单控件等复杂内容的块回退为双语。 */
+function canReplaceOriginal(element: Element): boolean {
+  return (
+    element.querySelector(
+      'img, picture, video, audio, svg, canvas, iframe, input, button, select, textarea',
+    ) === null
+  );
+}
+
 function insertTranslation(
   element: Element,
   originalText: string,
   translation: string,
   style: BilingualStyle,
+  display: PageDisplay,
 ): void {
   if (element.hasAttribute('data-snow-translated')) return;
   element.setAttribute('data-snow-translated', '1');
   element.setAttribute('data-snow-orig', originalText);
   element.setAttribute('data-snow-style', style);
   element.setAttribute('data-snow-trans-text', translation);
+
+  // 仅译文（v0.4.0）：用译文替换原文，原文 HTML 存入属性以便恢复。
+  if (display === 'translationOnly' && canReplaceOriginal(element)) {
+    element.setAttribute('data-snow-display', 'translationOnly');
+    element.setAttribute('data-snow-orig-html', element.innerHTML);
+    element.textContent = translation;
+    return;
+  }
+  element.setAttribute('data-snow-display', 'bilingual');
 
   if (style === 'inline') {
     const span = document.createElement('span');
@@ -832,6 +854,7 @@ function updateTranslatingState(run: PageRun): void {
     total: run.total,
     failed: run.failed,
     style: run.style,
+    display: run.display,
     translatedCount: countTranslated(),
     autoSaveStatus: 'none',
   };
@@ -880,7 +903,7 @@ async function runPageTranslation(blocks: Element[], run: PageRun): Promise<void
       const translation = await translateBlockText(text);
       if (signal.aborted || !translation) return;
       if (!element.isConnected) return;
-      insertTranslation(element, text, translation, run.style);
+      insertTranslation(element, text, translation, run.style, run.display);
     } catch (error) {
       if (!signal.aborted) {
         run.failed += 1;
@@ -920,6 +943,7 @@ async function runPageTranslation(blocks: Element[], run: PageRun): Promise<void
     total: run.total,
     failed: run.failed,
     style: run.style,
+    display: run.display,
     translatedCount,
     autoSaveStatus: 'none',
   };
@@ -932,7 +956,8 @@ async function runPageTranslation(blocks: Element[], run: PageRun): Promise<void
 function currentPageState(): PageState {
   // 空闲时样式以当前设置为准（用户可能刚在设置页切换了 below/inline）。
   const style = lastPageState.state === 'idle' ? settings.bilingualStyle : lastPageState.style;
-  return { ...lastPageState, style, translatedCount: countTranslated() };
+  const display = lastPageState.state === 'idle' ? settings.pageDisplay : lastPageState.display;
+  return { ...lastPageState, style, display, translatedCount: countTranslated() };
 }
 
 function broadcastProgress(state: PageTranslateState): void {
@@ -943,6 +968,7 @@ function broadcastProgress(state: PageTranslateState): void {
     total: lastPageState.total,
     failed: lastPageState.failed,
     style: lastPageState.style,
+    display: lastPageState.display,
     translatedCount: countTranslated(),
     autoSaveStatus: lastPageState.autoSaveStatus,
   };
@@ -956,9 +982,15 @@ function broadcastProgress(state: PageTranslateState): void {
   }
 }
 
-function startPageTranslation(options: { force?: boolean } = {}): TranslatePagePayload {
+function startPageTranslation(options: { force?: boolean; display?: PageDisplay } = {}): TranslatePagePayload {
   if (pageRun && !pageRun.finished) {
-    return { started: false, reason: 'BUSY', state: currentPageState() };
+    if (!options.force) {
+      return { started: false, reason: 'BUSY', state: currentPageState() };
+    }
+    // 重新翻译/切换显示方式：中止当前运行，稍后整体恢复再重译。
+    pageRun.abort.abort();
+    pageRun.finished = true;
+    pageRun = null;
   }
   if (options.force) {
     restorePageTranslations({ silent: true });
@@ -973,6 +1005,7 @@ function startPageTranslation(options: { force?: boolean } = {}): TranslatePageP
       total: 0,
       failed: 0,
       style: settings.bilingualStyle,
+      display: options.display ?? settings.pageDisplay,
       translatedCount,
       autoSaveStatus: translatedCount > 0 ? lastPageState.autoSaveStatus ?? 'none' : 'none',
     };
@@ -981,6 +1014,7 @@ function startPageTranslation(options: { force?: boolean } = {}): TranslatePageP
   }
 
   const style = settings.bilingualStyle;
+  const display = options.display ?? settings.pageDisplay;
   pageAutoSaveSeq += 1;
   const run: PageRun = {
     abort: new AbortController(),
@@ -988,6 +1022,7 @@ function startPageTranslation(options: { force?: boolean } = {}): TranslatePageP
     done: 0,
     failed: 0,
     style,
+    display,
     finished: false,
   };
   pageRun = run;
@@ -997,6 +1032,7 @@ function startPageTranslation(options: { force?: boolean } = {}): TranslatePageP
     total: blocks.length,
     failed: 0,
     style,
+    display,
     translatedCount: countTranslated(),
     autoSaveStatus: 'none',
   };
@@ -1018,6 +1054,7 @@ function stopPageTranslation(): void {
     total: run.total,
     failed: run.failed,
     style: run.style,
+    display: run.display,
     translatedCount: countTranslated(),
     autoSaveStatus: 'none',
   };
@@ -1031,11 +1068,18 @@ function restorePageTranslations(options: { silent?: boolean } = {}): void {
     pageRun.finished = true;
     pageRun = null;
   }
+  // 仅译文节点：先用保存的原文 HTML 还原内容；双语节点只需移除插入的译文节点。
+  document.querySelectorAll('[data-snow-translated]').forEach((node) => {
+    const origHtml = node.getAttribute('data-snow-orig-html');
+    if (origHtml !== null) node.innerHTML = origHtml;
+  });
   document.querySelectorAll('[data-snow-trans="1"]').forEach((node) => node.remove());
   document.querySelectorAll('[data-snow-translated]').forEach((node) => {
     node.removeAttribute('data-snow-translated');
     node.removeAttribute('data-snow-orig');
+    node.removeAttribute('data-snow-orig-html');
     node.removeAttribute('data-snow-style');
+    node.removeAttribute('data-snow-display');
     node.removeAttribute('data-snow-trans-text');
   });
   lastPageState = {
@@ -1044,6 +1088,7 @@ function restorePageTranslations(options: { silent?: boolean } = {}): void {
     total: 0,
     failed: 0,
     style: settings.bilingualStyle,
+    display: settings.pageDisplay,
     translatedCount: 0,
     autoSaveStatus: 'none',
   };
@@ -1106,7 +1151,11 @@ function handleRuntimeMessage(
     case 'translatePage': {
       void settingsReady.then(() => {
         try {
-          sendResponse(okResult(startPageTranslation({ force: Boolean(message.force) })));
+          sendResponse(
+            okResult(
+              startPageTranslation({ force: Boolean(message.force), display: message.display }),
+            ),
+          );
         } catch (error) {
           sendResponse(failResult('PAGE_TRANSLATE_FAILED', `整页翻译失败：${errorMessage(error)}`));
         }

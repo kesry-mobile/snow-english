@@ -7,7 +7,7 @@
 ```mermaid
 flowchart LR
     subgraph 浏览器
-        EXT["Chrome 扩展<br/>划词翻译 / 整页双语翻译"]
+        EXT["Chrome 扩展<br/>划词翻译 / 整页翻译（双语/仅译文）"]
     end
     subgraph 服务端
         API["Go 服务端 API"]

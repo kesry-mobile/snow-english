@@ -12,7 +12,7 @@
         <img class="page-logo" src="icons/icon48.png" alt="" width="48" height="48" />
         <div>
           <h1>雪英语 · 设置</h1>
-          <p>划词翻译、整页双语对照与生词本同步</p>
+          <p>划词翻译、整页翻译（双语对照/仅译文）与生词本同步</p>
         </div>
       </header>
 
@@ -79,11 +79,20 @@
             </p>
           </div>
           <div class="field">
+            <label for="page-display">整页译文显示方式</label>
+            <select id="page-display">
+              <option value="bilingual">双语对照（原文 + 译文）</option>
+              <option value="translationOnly">仅译文（只保留译文、替换原文）</option>
+            </select>
+            <p class="hint">仅译文会在段落原位置显示译文；随时可在扩展弹窗点“恢复原文”还原。含图片/控件的段落自动回退为双语对照。</p>
+          </div>
+          <div class="field">
             <label for="bilingual-style">整页双语样式</label>
             <select id="bilingual-style">
               <option value="below">段落下方（below）</option>
               <option value="inline">行内追加（inline）</option>
             </select>
+            <p class="hint">仅在“双语对照”显示方式下生效。</p>
           </div>
           <div class="field">
             <label for="sync-interval">同步间隔（分钟）</label>
@@ -115,10 +124,10 @@
       <section class="panel" aria-labelledby="update-title">
         <div class="panel-head">
           <h2 id="update-title">版本与更新</h2>
-          <span id="update-pill" class="pill pill-muted">v0.3.4</span>
+          <span id="update-pill" class="pill pill-muted">v0.4.0</span>
         </div>
         <p class="about-text">
-          当前版本：<strong id="current-version">0.3.4</strong>；更新源：GitHub Releases（标签
+          当前版本：<strong id="current-version">0.4.0</strong>；更新源：GitHub Releases（标签
           <code>extension-v*</code>）。
         </p>
         <p id="update-info" class="about-text">点击“检查更新”查询最新版本。</p>
@@ -144,7 +153,7 @@
       <section class="panel" aria-labelledby="about-title">
         <h2 id="about-title">关于</h2>
         <p class="about-text">
-          雪英语扩展 <span id="version">0.3.4</span>。翻译请求直接发往所选翻译源（免费接口，无需 API Key）；
+          雪英语扩展 <span id="version">0.4.0</span>。翻译请求直接发往所选翻译源（免费接口，无需 API Key）；
           扩展仅保存你主动收藏的单词与上下文，不收集浏览历史，不上传页面内容。
         </p>
       </section>

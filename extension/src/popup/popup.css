@@ -445,3 +445,20 @@ body {
     transition: none !important;
   }
 }
+
+.display-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.display-button[aria-pressed="true"] {
+  border-color: transparent;
+  background: var(--accent);
+  color: #ffffff;
+}
+
+.display-button[aria-pressed="true"]:hover:not(:disabled) {
+  background: var(--accent-strong);
+}

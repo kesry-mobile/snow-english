@@ -1,5 +1,6 @@
 import type {
   BilingualStyle,
+  PageDisplay,
   ProviderId,
   ProviderSetting,
   Settings,
@@ -7,7 +8,7 @@ import type {
 } from './types';
 
 /** 扩展版本号需与 manifest.json / package.json 保持一致（CI 会校验后两者）。 */
-export const EXTENSION_VERSION = '0.3.4';
+export const EXTENSION_VERSION = '0.4.0';
 
 export const STORAGE_KEYS = {
   settings: 'settings',
@@ -24,6 +25,7 @@ export const DEFAULT_SETTINGS: Settings = {
   targetLang: 'zh-Hans',
   provider: 'auto',
   bilingualStyle: 'below',
+  pageDisplay: 'bilingual',
   syncIntervalMin: 5,
   selectionButton: true,
 };
@@ -41,6 +43,13 @@ export const PROVIDER_SETTINGS: readonly ProviderSetting[] = ['auto', ...PROVIDE
 export const TARGET_LANGS: readonly TargetLang[] = ['zh-Hans', 'zh-Hant', 'en', 'ja', 'ko'];
 
 export const BILINGUAL_STYLES: readonly BilingualStyle[] = ['below', 'inline'];
+
+export const PAGE_DISPLAYS: readonly PageDisplay[] = ['bilingual', 'translationOnly'];
+
+export const PAGE_DISPLAY_LABELS: Record<PageDisplay, string> = {
+  bilingual: '双语对照',
+  translationOnly: '仅译文',
+};
 
 export const PROVIDER_LABELS: Record<ProviderSetting, string> = {
   auto: '自动（单词：百度词典优先；句子：必应优先）',

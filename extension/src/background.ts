@@ -787,6 +787,7 @@ async function handleBackgroundMessage(
       return sendToContent<TranslatePagePayload>(tabId, {
         type: 'translatePage',
         force: Boolean(message.force),
+        display: message.display,
       });
     }
     case 'pageState': {
