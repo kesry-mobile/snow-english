@@ -1,5 +1,6 @@
 package com.kesry.snowenglish.data.repo
 
+import androidx.room.withTransaction
 import com.kesry.snowenglish.data.local.AppDatabase
 import com.kesry.snowenglish.data.prefs.UserPrefs
 import com.kesry.snowenglish.data.remote.ApiService
@@ -24,12 +25,7 @@ class AuthRepository(
             is AppResult.Success -> {
                 val body = result.data
                 if (body.token.isBlank()) {
-                    if (body.pending) {
-                        // 服务端注册模式为 approval：账号已创建，等待管理员审核。
-                        AppResult.Failure("注册成功，请等待管理员审核后再登录")
-                    } else {
-                        AppResult.Failure("服务器返回的登录凭证为空")
-                    }
+                    AppResult.Failure("服务器返回的登录凭证为空")
                 } else {
                     // v0.9.1：先确认本地数据归属（换了账号或服务器则清空），再写入登录态
                     bindOwner(body.user.username.ifBlank { username.trim() })
@@ -55,7 +51,12 @@ class AuthRepository(
             is AppResult.Success -> {
                 val body = result.data
                 if (body.token.isBlank()) {
-                    AppResult.Failure("服务器返回的登录凭证为空")
+                    if (body.pending) {
+                        // 服务端注册模式为 approval：账号已创建，等待管理员审核（登录接口不会返回 pending）。
+                        AppResult.Failure("注册成功，请等待管理员审核后再登录")
+                    } else {
+                        AppResult.Failure("服务器返回的登录凭证为空")
+                    }
                 } else {
                     bindOwner(body.user.username.ifBlank { username.trim() })
                     prefs.setAuth(body.token, body.user)
@@ -158,15 +159,18 @@ class AuthRepository(
      * 保留服务器地址、每日目标、TTS 等设置。退出登录与“切换到其他账号登录”共用。
      */
     private suspend fun clearLocalUserData() {
-        db.packDao().clear()
-        db.wordDao().clear()
-        db.grammarDao().clear()
-        db.progressDao().clear()
-        db.wordbookDao().clear()
-        db.dailyStatsDao().clear()
-        db.pendingDao().clear()
-        db.metaDao().clear()
-        db.sentenceExampleDao().clear()
+        // 一个事务内清空：与正在进行的同步交错时，不会出现“进度已清、归属还在”的中间状态。
+        db.withTransaction {
+            db.packDao().clear()
+            db.wordDao().clear()
+            db.grammarDao().clear()
+            db.progressDao().clear()
+            db.wordbookDao().clear()
+            db.dailyStatsDao().clear()
+            db.pendingDao().clear()
+            db.metaDao().clear()
+            db.sentenceExampleDao().clear()
+        }
         prefs.setCurrentPack("")
     }
 }

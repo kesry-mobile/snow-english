@@ -801,26 +801,19 @@ function extractBlockText(element: Element): string {
 
 /**
  * 视觉上隐藏的元素不翻译（否则译文会以可见形式插入页面）：屏幕阅读器专用文本（1×1 像素）、
- * 图片替换标题（负缩进 + 裁剪）、visibility:hidden、自身或祖先 opacity:0、带 aria-hidden="true"。
- * hiddenAncestors 是一次收集过程共享的缓存，避免对每个候选元素重复向上计算样式。
+ * 图片替换标题（负缩进 + 裁剪）、visibility:hidden、带 aria-hidden="true" 的元素。
+ * 只看元素自身：译文节点是原文的兄弟节点，祖先的 opacity:0（滚动渐显动画）或 aria-hidden
+ * 会让译文与原文一起隐藏 / 显示，不会单独泄露出来；跳过它们反而会使这些段落永远不被翻译。
  */
-function isVisuallyHidden(element: HTMLElement, hiddenAncestors: WeakSet<Element>): boolean {
+function isVisuallyHidden(element: HTMLElement): boolean {
   const rect = element.getBoundingClientRect();
   if (rect.width < 2 || rect.height < 1) return true;
   const style = getComputedStyle(element);
   // visibility 会被继承：祖先隐藏且元素未显式改回 visible 时，计算值就是 hidden。
   if (style.visibility !== 'visible') return true;
+  if (element.getAttribute('aria-hidden') === 'true') return true;
   const textIndent = Number.parseFloat(style.textIndent);
   if (style.overflow === 'hidden' && Number.isFinite(textIndent) && textIndent <= -100) return true;
-  // opacity 不会被继承：任一祖先为 0 时整个子树都不可见。
-  for (let node: HTMLElement | null = element; node && node !== document.documentElement; node = node.parentElement) {
-    if (node.getAttribute('aria-hidden') === 'true') return true;
-    if (hiddenAncestors.has(node)) return true;
-    if (getComputedStyle(node).opacity === '0') {
-      hiddenAncestors.add(node);
-      return true;
-    }
-  }
   return false;
 }
 
@@ -833,7 +826,6 @@ function isTranslatableText(text: string): boolean {
 function collectTranslatableBlocks(): Element[] {
   const blocks: Element[] = [];
   const candidates = document.querySelectorAll(BLOCK_SELECTOR);
-  const hiddenAncestors = new WeakSet<Element>();
   for (const element of Array.from(candidates)) {
     if (!(element instanceof HTMLElement)) continue;
     if (element.closest(SKIP_ANCESTOR_SELECTOR)) continue;
@@ -842,7 +834,7 @@ function collectTranslatableBlocks(): Element[] {
     const text = extractBlockText(element);
     if (!isTranslatableText(text)) continue;
     if (element.getClientRects().length === 0) continue;
-    if (isVisuallyHidden(element, hiddenAncestors)) continue;
+    if (isVisuallyHidden(element)) continue;
     blocks.push(element);
   }
   return blocks;

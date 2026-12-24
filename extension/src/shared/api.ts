@@ -31,12 +31,15 @@ import type {
 export class ApiError extends Error {
   readonly code: string;
   readonly status: number;
+  /** 响应体是否为服务端统一的错误结构 {"error":{"code","message"}}（代理 / WAF 返回的错误页没有）。 */
+  readonly fromServer: boolean;
 
-  constructor(code: string, message: string, status = 0) {
+  constructor(code: string, message: string, status = 0, fromServer = false) {
     super(message);
     this.name = 'ApiError';
     this.code = code;
     this.status = status;
+    this.fromServer = fromServer;
   }
 }
 
@@ -139,7 +142,7 @@ async function request<T>(url: string, init: RequestInit, options: RequestOption
       typeof detail?.message === 'string' && detail.message
         ? detail.message
         : (STATUS_MESSAGES[response.status] ?? `请求失败（HTTP ${response.status}）`);
-    throw new ApiError(code, message, response.status);
+    throw new ApiError(code, message, response.status, typeof detail?.code === 'string' && Boolean(detail.code));
   }
 
   return body as T;

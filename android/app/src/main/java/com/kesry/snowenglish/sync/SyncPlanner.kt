@@ -37,6 +37,8 @@ data class WordbookPendingPayload(
 object SyncPlanner {
     const val PROGRESS_BATCH_SIZE = 500
     const val WORDBOOK_BATCH_SIZE = 200
+    /** 两次完整拉取服务端学习进度的最小间隔（毫秒）。 */
+    const val PROGRESS_PULL_INTERVAL_MS: Long = 15 * 60 * 1000L
 
     fun <T> chunk(items: List<T>, size: Int = PROGRESS_BATCH_SIZE): List<List<T>> {
         if (items.isEmpty()) return emptyList()

@@ -28,6 +28,7 @@ Format based on [Keep a Changelog](https://keepachangelog.com/); versioning foll
 - When a full passage queue forces dropping older unsynced content, a toast now says so instead of only reporting "已暂存".
 - The Shadow DOM is closed, so page scripts cannot reach the translate trigger; translation blocks whose original paragraph was removed by the page are cleaned up automatically.
 - Removed the unused `activeTab` permission.
+- Second review fixes: pending words and passages are de-duplicated per account, so a word saved again under another account is queued instead of being dropped as a duplicate; the hidden-element check only looks at the element itself, so scroll-reveal content (ancestor `opacity: 0`) is still translated; a queued item is only dropped when the 400 response carries the server's JSON error envelope — a proxy or WAF rejecting every request no longer empties the queue.
 
 ## [0.4.1] - 2026-12-24
 

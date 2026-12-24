@@ -40,7 +40,8 @@ class AuthInterceptor(
             original
         }
         val response = chain.proceed(request)
-        if (response.code == 401 && !token.isNullOrBlank()) {
+        // 只在 401 对应的仍是当前保存的 token 时才通知登出：修改密码后，旧 token 的迟到响应不应清掉新登录态。
+        if (response.code == 401 && !token.isNullOrBlank() && tokenProvider() == token) {
             onUnauthorized()
         }
         return response

@@ -271,6 +271,13 @@ class SyncManager(
      * 返回本次新写入本地（此前本地没有该词进度）的条数。
      */
     private suspend fun pullRemoteProgress(): Int {
+        // 同步在学习结束后、手动、定时都会触发，而服务端进度很少变化：距上次完整拉取不足
+        // SyncPlanner.PROGRESS_PULL_INTERVAL_MS 时跳过（退出登录 / 切换账号会清掉该记录，下次必然全量拉取）。
+        val startedAt = System.currentTimeMillis()
+        val lastPulledAt = meta.get(MetaKeys.PROGRESS_PULLED_AT)?.toLongOrNull()
+        if (lastPulledAt != null && startedAt - lastPulledAt < SyncPlanner.PROGRESS_PULL_INTERVAL_MS) return 0
+        // 拉取期间退出登录或切换了账号：立即停止，避免把上一个账号的进度写回已清空的数据库。
+        val token = prefs.current().token
         var cursor: String? = null
         var guard = 0
         var inserted = 0
@@ -279,6 +286,7 @@ class SyncManager(
             val page = apiCall { api.progress(cursor = cursor, limit = SyncPlanner.PROGRESS_BATCH_SIZE) }
             if (page !is AppResult.Success) return inserted
             val data = page.data
+            if (prefs.current().token != token) return inserted
             db.withTransaction {
                 for (item in data.items) {
                     if (item.wordId <= 0) continue
@@ -292,6 +300,8 @@ class SyncManager(
             if (next.isBlank() || next == cursor) break
             cursor = next
         }
+        // 只有完整走完所有分页才记录时间；中途失败或被账号切换打断时下次仍然全量拉取。
+        meta.put(MetaKeys.PROGRESS_PULLED_AT, startedAt.toString())
         return inserted
     }
 

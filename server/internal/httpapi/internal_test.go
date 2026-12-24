@@ -226,7 +226,7 @@ func TestClientIP(t *testing.T) {
 	}
 }
 
-func TestClientIPIPv6UsesPrefix(t *testing.T) {
+func TestRateLimitKeyIPv6UsesPrefix(t *testing.T) {
 	cases := []struct {
 		remote string
 		want   string
@@ -249,8 +249,8 @@ func TestClientIPIPv6UsesPrefix(t *testing.T) {
 	for _, tc := range cases {
 		req := httptest.NewRequest(http.MethodGet, "/", nil)
 		req.RemoteAddr = tc.remote
-		if got := clientIP(req); got != tc.want {
-			t.Errorf("clientIP(%q) = %q, want %q", tc.remote, got, tc.want)
+		if got := rateLimitKey(req); got != tc.want {
+			t.Errorf("rateLimitKey(%q) = %q, want %q", tc.remote, got, tc.want)
 		}
 	}
 }

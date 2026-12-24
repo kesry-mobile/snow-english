@@ -188,12 +188,16 @@ export async function createAutoPassageQueueItem(
   return createPassageQueueItem(input, { clientId, owner: options.owner });
 }
 
-/** 内容去重键：同一页面上相同 kind + 原文文本的整句/整篇只保留一条待同步记录。 */
+/**
+ * 内容去重键：同一账号在同一页面上相同 kind + 原文文本的整句/整篇只保留一条待同步记录。
+ * 归属账号也是键的一部分（同单词队列）：自动保存的 clientId 只由内容决定，
+ * 其他账号暂存在队列里的同一句不算重复，否则切换账号后新保存的内容会被丢弃。
+ */
 export function passageDedupeKey(
-  item: Pick<PassageQueueItem, 'kind' | 'sourceUrl' | 'segments'>,
+  item: Pick<PassageQueueItem, 'kind' | 'sourceUrl' | 'segments'> & Partial<Pick<PassageQueueItem, 'owner'>>,
 ): string {
   const texts = item.segments.map((segment) => segment.text.trim()).join('\n');
-  return `${item.kind}\u0000${(item.sourceUrl ?? '').trim()}\u0000${texts}`;
+  return `${item.owner ?? ''}\u0000${item.kind}\u0000${(item.sourceUrl ?? '').trim()}\u0000${texts}`;
 }
 
 export interface PassageEnqueueResult {
@@ -221,7 +225,8 @@ export function enqueuePassage(
 ): PassageEnqueueResult {
   const max = Math.max(1, Math.floor(options.max ?? MAX_PASSAGE_QUEUE_SIZE));
 
-  if (queue.some((existing) => existing.clientId === item.clientId)) {
+  // 自动保存项的 clientId 只由内容决定：其他账号的同 clientId 条目不算重复。
+  if (queue.some((existing) => existing.clientId === item.clientId && existing.owner === item.owner)) {
     return { queue: [...queue], added: false, duplicate: true, dropped: 0 };
   }
 

@@ -149,6 +149,20 @@ describe('api client', () => {
     expect((error as ApiError).status).toBe(401);
   });
 
+  it('marks errors that carry the server error envelope and leaves proxy errors unmarked', async () => {
+    const fromServer = await syncWordbook('https://api.example.com', 'jwt-token', [makeItem()], {
+      fetchImpl: async () => jsonResponse({ error: { code: 'BAD_REQUEST', message: '第 1 条字段过长' } }, 400),
+    }).catch((reason: unknown) => reason);
+    expect((fromServer as ApiError).fromServer).toBe(true);
+    expect((fromServer as ApiError).message).toBe('第 1 条字段过长');
+
+    const fromProxy = await syncWordbook('https://api.example.com', 'jwt-token', [makeItem()], {
+      fetchImpl: async () => new Response('<html>Bad Request</html>', { status: 400 }),
+    }).catch((reason: unknown) => reason);
+    expect((fromProxy as ApiError).status).toBe(400);
+    expect((fromProxy as ApiError).fromServer).toBe(false);
+  });
+
   it('rejects a malformed sync response', async () => {
     const fetchImpl: FetchLike = async () => jsonResponse({ accepted: 1 });
     await expect(

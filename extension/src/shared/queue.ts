@@ -53,9 +53,14 @@ export function createQueueItem(input: SaveWordInput, options: CreateQueueItemOp
   return item;
 }
 
-/** 去重键：同一个单词在同一页面只保留一条待同步记录。 */
-export function queueDedupeKey(item: Pick<QueueItem, 'word' | 'sourceUrl'>): string {
-  return `${item.word.trim().toLowerCase()}\u0000${(item.sourceUrl ?? '').trim()}`;
+/**
+ * 去重键：同一个账号在同一个页面保存的同一个单词只保留一条待同步记录。
+ * 归属账号也是键的一部分：其他账号暂存在队列里的同一个词不算重复，否则切换账号后新保存的词会被丢弃。
+ */
+export function queueDedupeKey(
+  item: Pick<QueueItem, 'word' | 'sourceUrl'> & Partial<Pick<QueueItem, 'owner'>>,
+): string {
+  return `${item.owner ?? ''}\u0000${item.word.trim().toLowerCase()}\u0000${(item.sourceUrl ?? '').trim()}`;
 }
 
 export interface EnqueueResult {
@@ -84,7 +89,7 @@ export function enqueueWord(
 ): EnqueueResult {
   const max = Math.max(1, Math.floor(options.max ?? MAX_QUEUE_SIZE));
 
-  if (queue.some((existing) => existing.clientId === item.clientId)) {
+  if (queue.some((existing) => existing.clientId === item.clientId && existing.owner === item.owner)) {
     return { queue: [...queue], added: false, duplicate: true, dropped: 0 };
   }
 
@@ -134,9 +139,12 @@ export function chunkQueue(queue: readonly QueueItem[], size: number = SYNC_BATC
   return batches;
 }
 
-/** 服务端以 HTTP 400 拒绝了这条内容：数据本身不合法，重试也不会被接受。 */
+/**
+ * 服务端以 HTTP 400 拒绝了这条内容（响应体是服务端统一的错误结构）：数据本身不合法，重试也不会被接受。
+ * 没有服务端错误结构的 400（例如反向代理 / WAF 的拦截页）不算，否则这类错误会把整个队列清空。
+ */
 export function isRejectedItemError(error: unknown): boolean {
-  return error instanceof ApiError && error.status === 400;
+  return error instanceof ApiError && error.status === 400 && error.fromServer;
 }
 
 export interface ItemRetryOutcome<T, R> {

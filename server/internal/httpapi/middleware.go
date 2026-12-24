@@ -147,13 +147,13 @@ func (s *Server) cors(next http.Handler) http.Handler {
 		origin := r.Header.Get("Origin")
 		if s.cfg.AllowsAnyOrigin() {
 			w.Header().Set("Access-Control-Allow-Origin", "*")
-			w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type")
+			w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type, X-Timezone-Offset")
 			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
 			w.Header().Set("Access-Control-Max-Age", "600")
 		} else if origin != "" && s.cfg.OriginAllowed(origin) {
 			w.Header().Set("Access-Control-Allow-Origin", origin)
 			w.Header().Add("Vary", "Origin")
-			w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type")
+			w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type, X-Timezone-Offset")
 			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
 			w.Header().Set("Access-Control-Max-Age", "600")
 		}
@@ -241,7 +241,7 @@ func (s *Server) requireAdmin(next http.HandlerFunc) http.HandlerFunc {
 // rateLimit applies the per-IP register/login budget.
 func (s *Server) rateLimit(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if !s.limiter.allow(clientIP(r)) {
+		if !s.limiter.allow(rateLimitKey(r)) {
 			writeError(w, http.StatusTooManyRequests, codeRateLimited, "请求过于频繁，请稍后再试")
 			return
 		}
@@ -309,8 +309,17 @@ func (l *rateLimiter) cleanup(now time.Time) {
 	}
 }
 
-// clientIP extracts the peer IP from RemoteAddr. Forwarded headers are
-// deliberately ignored so clients cannot spoof the rate-limit key.
+// clientIP extracts the peer IP from RemoteAddr, which is used for logging.
+// Forwarded headers are deliberately ignored so clients cannot spoof it.
+func clientIP(r *http.Request) string {
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		return r.RemoteAddr
+	}
+	return host
+}
+
+// rateLimitKey is the peer address used as a rate-limit bucket key.
 //
 // IPv4 addresses are used as they are. IPv6 addresses that are not link-local
 // are reduced to their /64 prefix ("2001:db8:1:2::/64"): a customer is
@@ -319,11 +328,10 @@ func (l *rateLimiter) cleanup(now time.Time) {
 // limit with a fresh address for every request. Link-local addresses
 // (fe80::/10) are kept whole because hosts on one link share the prefix but
 // are different machines.
-func clientIP(r *http.Request) string {
-	host, _, err := net.SplitHostPort(r.RemoteAddr)
-	if err != nil {
-		return r.RemoteAddr
-	}
+// The access log keeps the full peer address (clientIP) so that clients
+// sharing a prefix remain distinguishable.
+func rateLimitKey(r *http.Request) string {
+	host := clientIP(r)
 	ip := net.ParseIP(host)
 	if ip == nil {
 		return host

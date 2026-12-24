@@ -26,6 +26,7 @@ Format based on [Keep a Changelog](https://keepachangelog.com/); versioning foll
 - The server address accepts an uppercase scheme (`HTTP://` / `HTTPS://`); validation now matches what `ServerUrl.normalize` already accepted.
 - Room only falls back to destructive migration when the app is downgraded. An upgrade without a migration now fails loudly instead of silently wiping the learning data.
 - Unit tests for the poison-item rule, the `clearSnooze` queue payload and the explicit-null request body (`SyncPlannerTest`).
+- Second review fixes: the "waiting for approval" message after registering is shown for registration (it had been wired into login instead); a late 401 for a token that was just replaced by a password change no longer clears the new login; clearing local account data runs in one Room transaction and an in-flight progress pull stops when the account changes; progress is pulled at most every 15 minutes instead of on every sync; the midnight ticker re-reads the time zone and wakes in short slices so "today" also refreshes after deep sleep.
 
 ### Changed
 

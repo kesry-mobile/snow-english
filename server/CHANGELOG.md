@@ -18,6 +18,7 @@ Format based on [Keep a Changelog](https://keepachangelog.com/); versioning foll
 - The login/register rate limit keys IPv6 clients on their /64 prefix, so rotating interface identifiers no longer bypasses it (link-local addresses and IPv4 are keyed per address).
 - The enrichment worker performs at most `SNOW_ENRICH_RATE` dictionary lookups per hour (default 600, 0 = unlimited), bounding the third-party requests that word collection can trigger.
 - A startup warning (never a failure) is logged when `SNOW_JWT_SECRET` is shorter than 32 bytes or still the documented placeholder.
+- Second review fixes: the admin UI returns to the login screen with a clear message when an administrator resets their own password (the old token stops working immediately); CORS allows the `X-Timezone-Offset` header; the access log keeps the full IPv6 peer address while only the rate limiter keys on the /64 prefix.
 - `server/VERSION` bumped to `0.5.1`.
 
 ## [0.5.0] - 2026-12-24

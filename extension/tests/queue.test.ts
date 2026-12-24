@@ -123,6 +123,24 @@ describe('enqueueWord', () => {
     expect(result.queue).toHaveLength(2);
   });
 
+  it('does not treat another account\'s pending word as a duplicate', () => {
+    const queue = [{ ...makeItem({ clientId: 'a', word: 'hello' }), owner: 'https://api.example.com|1' }];
+    const result = enqueueWord(queue, {
+      ...makeItem({ clientId: 'b', word: 'hello' }),
+      owner: 'https://api.example.com|2',
+    });
+    expect(result.added).toBe(true);
+    expect(result.duplicate).toBe(false);
+    expect(result.queue.map((item) => item.clientId)).toEqual(['a', 'b']);
+    // The same account saving the same word again is still a duplicate.
+    const again = enqueueWord(result.queue, {
+      ...makeItem({ clientId: 'c', word: 'hello' }),
+      owner: 'https://api.example.com|2',
+    });
+    expect(again.added).toBe(false);
+    expect(again.duplicate).toBe(true);
+  });
+
   it('drops the oldest items when exceeding the limit', () => {
     const queue = Array.from({ length: 5 }, (_, index) =>
       makeItem({ clientId: `c${index}`, word: `word${index}`, sourceUrl: `https://example.com/${index}` }),
@@ -200,7 +218,7 @@ describe('retryBatchItemByItem', () => {
       [item('a'), item('b'), item('c')],
       async (it) => {
         sent.push(it.clientId);
-        if (it.clientId === 'b') throw new ApiError('BAD_REQUEST', '第 2 条字段过长', 400);
+        if (it.clientId === 'b') throw new ApiError('BAD_REQUEST', '第 2 条字段过长', 400, true);
         return accept(it);
       },
       isConfirmed,
@@ -220,7 +238,7 @@ describe('retryBatchItemByItem', () => {
       [item('a'), item('b'), item('c')],
       async (it) => {
         sent.push(it.clientId);
-        if (it.clientId === 'b') throw new ApiError('UNAUTHORIZED', '需要登录', 401);
+        if (it.clientId === 'b') throw new ApiError('UNAUTHORIZED', '需要登录', 401, true);
         return accept(it);
       },
       isConfirmed,
@@ -245,7 +263,9 @@ describe('retryBatchItemByItem', () => {
   });
 
   it('treats only HTTP 400 as a permanent rejection', () => {
-    expect(isRejectedItemError(new ApiError('BAD_REQUEST', 'bad', 400))).toBe(true);
+    expect(isRejectedItemError(new ApiError('BAD_REQUEST', 'bad', 400, true))).toBe(true);
+    // 没有服务端错误结构的 400（代理 / WAF 的拦截页）不能当作数据无效，否则会清空整个队列。
+    expect(isRejectedItemError(new ApiError('BAD_REQUEST', '请求参数有误', 400))).toBe(false);
     expect(isRejectedItemError(new ApiError('UNAUTHORIZED', 'expired', 401))).toBe(false);
     expect(isRejectedItemError(new ApiError('INTERNAL', 'boom', 500))).toBe(false);
     expect(isRejectedItemError(new Error('boom'))).toBe(false);

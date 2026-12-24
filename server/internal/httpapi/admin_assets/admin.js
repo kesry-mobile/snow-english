@@ -1075,6 +1075,13 @@
           throw new Error('密码长度需为 8–128 位');
         }
         await api('/admin/users/' + user.id, { method: 'PATCH', body: { password: password } });
+        // 服务端 v0.5.1 起，重置密码会让该账号已签发的登录令牌全部失效：
+        // 重置的是当前登录的管理员自己时，直接回到登录页，而不是等下一个请求报 401。
+        if (state.user && state.user.id === user.id) {
+          toast('密码已重置，请使用新密码重新登录', 'success');
+          handleLogout();
+          return;
+        }
         toast('密码已重置', 'success');
         await loadUsers(true);
         void loadOverview();

@@ -73,18 +73,28 @@ object DateUtils {
      * 随收集者取消而结束。用于让依赖“今天”的界面状态在跨天后重新计算。
      */
     fun midnightTicker(
-        zone: ZoneId = ZoneId.systemDefault(),
+        zone: () -> ZoneId = { ZoneId.systemDefault() },
         now: () -> Long = System::currentTimeMillis,
     ): Flow<Unit> = flow {
+        var lastDate = localDateOf(now(), zone())
         while (true) {
             emit(Unit)
-            delay(millisUntilNextLocalMidnight(now(), zone) + 1_000L)
+            // 分段等待（每段最多 TICK_MAX_DELAY_MS）：delay 按开机运行时间计时，设备深度休眠时会暂停，
+            // 分段后设备醒来最多一个分段就能发现日期已变化；时区也在每一段重新读取。
+            val remaining = millisUntilNextLocalMidnight(now(), zone()) + 1_000L
+            delay(minOf(remaining, TICK_MAX_DELAY_MS))
+            val date = localDateOf(now(), zone())
+            if (date == lastDate) continue
+            lastDate = date
         }
     }
 
     /** [this] 每次发射后、以及每个本地午夜，重新发射最新值（跨天后重新计算“今天”）。 */
     fun <T> Flow<T>.reEmitAtMidnight(
-        zone: ZoneId = ZoneId.systemDefault(),
+        zone: () -> ZoneId = { ZoneId.systemDefault() },
         now: () -> Long = System::currentTimeMillis,
     ): Flow<T> = combine(this, midnightTicker(zone, now)) { value, _ -> value }
+
+    /** 午夜触发器单次等待的上限。 */
+    private const val TICK_MAX_DELAY_MS = 5 * 60 * 1000L
 }

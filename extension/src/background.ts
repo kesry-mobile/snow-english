@@ -310,7 +310,7 @@ async function handleSaveWord(input: SaveWordInput, fallbackSourceUrl?: string):
   if (auth?.token) {
     const sync = await syncNowInternal();
     const remaining = await store.getQueue();
-    synced = !remaining.some((entry) => entry.clientId === item.clientId);
+    synced = !remaining.some((entry) => entry.clientId === item.clientId && entry.owner === item.owner);
     if (!synced && !sync.ok && sync.error.code === 'NEED_LOGIN') {
       loginRequired = true;
     }
@@ -640,7 +640,7 @@ async function handleSavePassage(
       loginRequired = true;
     }
     const remaining = await store.getPassageQueue();
-    synced = !remaining.some((entry) => entry.clientId === item.clientId);
+  synced = !remaining.some((entry) => entry.clientId === item.clientId && entry.owner === item.owner);
   } else if (configured && !auth?.token) {
     loginRequired = true;
   }
