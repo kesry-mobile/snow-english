@@ -563,11 +563,3 @@ func TestFindWordsByHeadwordPrefersSeed(t *testing.T) {
 	}
 }
 
-func mustWordID(t *testing.T, st *store.Store, pack, headword string) int64 {
-	t.Helper()
-	var id int64
-	if err := st.DB().QueryRow(`SELECT id FROM words WHERE pack_code = ? AND headword = ?`, pack, headword).Scan(&id); err != nil {
-		t.Fatalf("lookup word %s/%s: %v", pack, headword, err)
-	}
-	return id
-}

@@ -95,7 +95,7 @@ func (b *buffer) reload() (bool, error) {
 			b.eof = true
 			return false, err
 		}
-		fmt.Sprint(b.errorf("malformed PDF: reading at offset %d: %v", b.offset, err))
+		_ = fmt.Sprint(b.errorf("malformed PDF: reading at offset %d: %v", b.offset, err))
 		return false, err
 	}
 	b.offset += int64(n)
@@ -209,7 +209,7 @@ func (b *buffer) readHexString() token {
 		}
 		x := unhex(c)<<4 | unhex(c2)
 		if x < 0 {
-			fmt.Sprint(b.errorf("malformed hex string %c %c %s", c, c2, b.buf[b.pos:]))
+			_ = fmt.Sprint(b.errorf("malformed hex string %c %c %s", c, c2, b.buf[b.pos:]))
 			break
 		}
 		tmp = append(tmp, byte(x))
@@ -251,7 +251,7 @@ Loop:
 			switch c = b.readByte(); c {
 			default:
 				// b.errorf("invalid escape sequence \\%c", c)
-				fmt.Sprint(b.errorf("invalid escape sequence \\%c", c))
+				_ = fmt.Sprint(b.errorf("invalid escape sequence \\%c", c))
 				tmp = append(tmp, '\\', c)
 			case 'n':
 				tmp = append(tmp, '\n')
@@ -305,7 +305,7 @@ func (b *buffer) readName() token {
 			x := unhex(b.readByte())<<4 | unhex(b.readByte())
 			if x < 0 {
 				// b.errorf("malformed name")
-				fmt.Sprint(b.errorf("malformed name"))
+				_ = fmt.Sprint(b.errorf("malformed name"))
 			}
 			tmp = append(tmp, byte(x))
 			continue
@@ -337,14 +337,14 @@ func (b *buffer) readKeyword() token {
 		x, err := strconv.ParseInt(s, 10, 64)
 		if err != nil {
 			// b.errorf("invalid integer %s", s)
-			fmt.Sprint(b.errorf("invalid integer %s", s))
+			_ = fmt.Sprint(b.errorf("invalid integer %s", s))
 		}
 		return x
 	case isReal(s):
 		x, err := strconv.ParseFloat(s, 64)
 		if err != nil {
 			// b.errorf("invalid real %s", s)
-			fmt.Sprint(b.errorf("invalid real %s", s))
+			_ = fmt.Sprint(b.errorf("invalid real %s", s))
 		}
 		return x
 	}
@@ -464,7 +464,7 @@ func (b *buffer) readObject() (object, error) {
 					tok4 := b.readToken()
 					if tok4 != keyword("endobj") {
 						// b.errorf("missing endobj after indirect object definition")
-						fmt.Sprint(b.errorf("missing endobj after indirect object definition"))
+						_ = fmt.Sprint(b.errorf("missing endobj after indirect object definition"))
 						b.unreadToken(tok4)
 					}
 				}
@@ -505,7 +505,7 @@ func (b *buffer) readDict() object {
 		n, ok := tok.(name)
 		if !ok {
 			// b.errorf("unexpected non-name key %T(%v) parsing dictionary", tok, tok)
-			fmt.Sprint(b.errorf("unexpected non-name key %T(%v) parsing dictionary", tok, tok))
+			_ = fmt.Sprint(b.errorf("unexpected non-name key %T(%v) parsing dictionary", tok, tok))
 			continue
 		}
 		res, err := b.readObject()
