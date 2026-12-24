@@ -18,6 +18,11 @@ permissions:
   contents: write
   packages: write
 
+# 同一分支/标签上的新推送取消尚未完成的旧运行，避免镜像被乱序覆盖。
+concurrency:
+  group: server-${{ github.ref }}
+  cancel-in-progress: true
+
 env:
   REGISTRY: ghcr.io
   IMAGE_NAME: ${{ github.repository_owner }}/snow-english-server
@@ -64,19 +69,23 @@ jobs:
 
       - name: Validate tag matches VERSION
         if: startsWith(github.ref, 'refs/tags/server-v')
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
         run: |
           TAG_VERSION="${GITHUB_REF_NAME#server-v}"
-          if [ "$TAG_VERSION" != "${{ steps.version.outputs.version }}" ]; then
-            echo "::error::Tag version ($TAG_VERSION) does not match server/VERSION (${{ steps.version.outputs.version }})"
+          if [ "$TAG_VERSION" != "$VERSION" ]; then
+            echo "::error::Tag version ($TAG_VERSION) does not match server/VERSION ($VERSION)"
             exit 1
           fi
 
       - name: Build static binaries
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
         run: |
           mkdir -p dist
           COMMIT="${GITHUB_SHA::7}"
           BUILT_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-          LDFLAGS="-s -w -X main.version=${{ steps.version.outputs.version }} -X main.commit=${COMMIT} -X main.buildTime=${BUILT_AT}"
+          LDFLAGS="-s -w -X main.version=${VERSION} -X main.commit=${COMMIT} -X main.buildTime=${BUILT_AT}"
           for arch in amd64 arm64; do
             CGO_ENABLED=0 GOOS=linux GOARCH=${arch} go build -trimpath -ldflags "${LDFLAGS}" -o "dist/snow-server-linux-${arch}" ./cmd/server
           done
@@ -105,10 +114,12 @@ jobs:
       # 镜像标签取自 server/VERSION；标签版本不一致时不能覆盖已发布的 vX.Y.Z / latest。
       - name: Validate tag matches VERSION
         if: startsWith(github.ref, 'refs/tags/server-v')
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
         run: |
           TAG_VERSION="${GITHUB_REF_NAME#server-v}"
-          if [ "$TAG_VERSION" != "${{ steps.version.outputs.version }}" ]; then
-            echo "::error::Tag version ($TAG_VERSION) does not match server/VERSION (${{ steps.version.outputs.version }})"
+          if [ "$TAG_VERSION" != "$VERSION" ]; then
+            echo "::error::Tag version ($TAG_VERSION) does not match server/VERSION ($VERSION)"
             exit 1
           fi
 

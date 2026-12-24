@@ -17,6 +17,10 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: extension-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build:
     name: Test & Build
@@ -64,8 +68,9 @@ jobs:
         run: npm run build
 
       - name: Package zip
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
         run: |
-          VERSION="${{ steps.version.outputs.version }}"
           cd dist
           zip -r "../snow-english-extension-${VERSION}.zip" .
           cd ..

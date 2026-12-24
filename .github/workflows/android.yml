@@ -17,6 +17,10 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build:
     name: Test & Build APK
@@ -38,10 +42,12 @@ jobs:
 
       - name: Validate tag matches VERSION
         if: startsWith(github.ref, 'refs/tags/android-v')
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
         run: |
           TAG_VERSION="${GITHUB_REF_NAME#android-v}"
-          if [ "$TAG_VERSION" != "${{ steps.version.outputs.version }}" ]; then
-            echo "::error::Tag version ($TAG_VERSION) does not match android/VERSION (${{ steps.version.outputs.version }})"
+          if [ "$TAG_VERSION" != "$VERSION" ]; then
+            echo "::error::Tag version ($TAG_VERSION) does not match android/VERSION ($VERSION)"
             exit 1
           fi
 
@@ -83,6 +89,7 @@ jobs:
       - name: Build APK
         env:
           ANDROID_API_BASE_URL: ${{ vars.ANDROID_API_BASE_URL }}
+          VERSION: ${{ steps.version.outputs.version }}
         run: |
           if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
             echo "Signing secrets detected: building release APK with stable keystore"
@@ -98,7 +105,6 @@ jobs:
             APK="app/build/outputs/apk/debug/app-debug.apk"
             SUFFIX="debug"
           fi
-          VERSION="${{ steps.version.outputs.version }}"
           cp "$APK" "snow-english-android-${VERSION}-${SUFFIX}.apk"
           ls -lh "snow-english-android-${VERSION}-${SUFFIX}.apk"
 
