@@ -3,6 +3,17 @@
 All notable changes to the Snow English Chrome extension are documented here.
 Format based on [Keep a Changelog](https://keepachangelog.com/); versioning follows [SemVer](https://semver.org/).
 
+## [0.4.2] - 2026-12-24
+
+### Fixed
+
+- One invalid queued item can no longer block the whole sync queue. The server rejects an entire batch with HTTP 400 when a single entry is invalid (or when a batch of long articles exceeds the request size limit), and the extension used to resend that same batch forever. A rejected batch is now retried item by item: confirmed items sync normally, items the server rejects on their own are dropped with a console warning, and other errors (401, 5xx, network) still stop and keep the remaining items for the next sync. This applies to both the word queue and the sentence/article queue.
+- `sourceUrl` of saved words is capped at 2048 UTF-8 bytes (the server limit), so a very long page URL can no longer make every later sync fail.
+- Sentence/article auto-save skips text without any letter or digit (the server cannot analyse it) and keeps the total translation within the server's 20,000-character limit.
+- Registration on a server whose registration mode is `approval` now shows "账号已创建，等待管理员审核" instead of the misleading "服务端响应格式异常".
+- The About text no longer claims that page content is never uploaded: it now states that saved words and translated sentences/articles are stored on the configured self-hosted server (or kept locally until one is configured).
+- Version bumped to 0.4.2 (`manifest.json` / `package.json` / options and popup version labels).
+
 ## [0.4.1] - 2026-12-24
 
 ### Fixed

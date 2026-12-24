@@ -14,8 +14,10 @@ import type {
   PassageSyncResponse,
   PassageSyncResponseItem,
   QueueItem,
+  RegisterResponse,
   SyncResponse,
   SyncResponseItem,
+  UserInfo,
 } from './types';
 
 /**
@@ -152,6 +154,27 @@ function ensureAuthResponse(data: unknown): AuthResponse {
   return parsed as AuthResponse;
 }
 
+function parseUser(value: unknown): UserInfo | null {
+  const user = value as Partial<UserInfo> | null | undefined;
+  if (!user || typeof user !== 'object' || typeof user.id !== 'number' || typeof user.username !== 'string') {
+    return null;
+  }
+  return user as UserInfo;
+}
+
+/**
+ * 注册响应：注册模式为 approval 时服务端返回 { pending: true, user }（账号待审核、
+ * 没有 token），这不是错误；其余情况必须带 token。
+ */
+function parseRegisterResponse(data: unknown): RegisterResponse {
+  const parsed = data as Partial<AuthResponse> & { pending?: unknown } | null;
+  const user = parsed && typeof parsed === 'object' ? parseUser(parsed.user) : null;
+  if (parsed && typeof parsed === 'object' && parsed.pending === true && user) {
+    return { pending: true, user };
+  }
+  return ensureAuthResponse(data);
+}
+
 export async function login(
   serverUrl: string,
   username: string,
@@ -171,13 +194,13 @@ export async function register(
   username: string,
   password: string,
   options: RequestOptions = {},
-): Promise<AuthResponse> {
+): Promise<RegisterResponse> {
   const data = await request<AuthResponse>(
     `${apiBase(serverUrl)}/auth/register`,
     jsonInit({ username, password }),
     options,
   );
-  return ensureAuthResponse(data);
+  return parseRegisterResponse(data);
 }
 
 /** 同步单词本（单次最多 100 条由调用方保证；服务端返回 items 用于出队）。 */

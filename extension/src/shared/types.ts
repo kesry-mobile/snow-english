@@ -122,6 +122,14 @@ export interface AuthResponse {
   user: UserInfo;
 }
 
+/** 服务端注册模式为 approval 时的注册响应：账号已创建、等待管理员审核，没有 token。 */
+export interface PendingRegistration {
+  pending: true;
+  user: UserInfo;
+}
+
+export type RegisterResponse = AuthResponse | PendingRegistration;
+
 export interface SyncResponseItem {
   clientId: string;
   id: number;
@@ -302,6 +310,16 @@ export interface LoginResult {
   userId: number;
   serverUrl: string;
   warning?: string;
+}
+
+/** 注册成功但账号等待管理员审核（服务端注册模式为 approval）：尚未登录。 */
+export interface PendingRegistrationResult {
+  loggedIn: false;
+  pending: true;
+  username: string;
+  userId: number;
+  serverUrl: string;
+  message: string;
 }
 
 export interface TestServerResult {

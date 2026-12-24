@@ -8,7 +8,7 @@ import type {
 } from './types';
 
 /** 扩展版本号需与 manifest.json / package.json 保持一致（CI 会校验后两者）。 */
-export const EXTENSION_VERSION = '0.4.1';
+export const EXTENSION_VERSION = '0.4.2';
 
 export const STORAGE_KEYS = {
   settings: 'settings',
@@ -96,6 +96,9 @@ export const MAX_PASSAGE_TEXT_LENGTH = 20_000;
 export const MAX_PASSAGE_TITLE_LENGTH = 200;
 
 export const MAX_PASSAGE_SOURCE_URL_LENGTH = 2000;
+
+/** 单词队列 sourceUrl 的最大 UTF-8 字节数（服务端限制 2048 字节，超出会整批拒绝）。 */
+export const MAX_SOURCE_URL_BYTES = 2048;
 
 export const TRANSLATE_CACHE_MAX_ENTRIES = 500;
 

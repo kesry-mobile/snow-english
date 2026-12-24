@@ -1,4 +1,5 @@
-import { MAX_QUEUE_SIZE, SYNC_BATCH_SIZE } from './constants';
+import { ApiError } from './api';
+import { MAX_QUEUE_SIZE, MAX_SOURCE_URL_BYTES, SYNC_BATCH_SIZE } from './constants';
 import type { QueueItem, SaveWordInput } from './types';
 
 /**
@@ -10,6 +11,21 @@ import type { QueueItem, SaveWordInput } from './types';
 export interface CreateQueueItemOptions {
   clientId?: string;
   capturedAt?: string;
+}
+
+/** 按 UTF-8 字节数截断字符串，且不会截断在某个字符中间。 */
+export function fitUtf8Bytes(value: string, maxBytes: number): string {
+  const bytes = new TextEncoder().encode(value);
+  if (bytes.length <= maxBytes) return value;
+  let result = '';
+  let used = 0;
+  for (const char of value) {
+    const size = new TextEncoder().encode(char).length;
+    if (used + size > maxBytes) break;
+    result += char;
+    used += size;
+  }
+  return result;
 }
 
 /** 生成队列项；clientId 使用 crypto.randomUUID()，服务端据此幂等去重。 */
@@ -28,7 +44,8 @@ export function createQueueItem(input: SaveWordInput, options: CreateQueueItemOp
   const context = input.context?.trim();
   if (context) item.context = context;
   const sourceUrl = input.sourceUrl?.trim();
-  if (sourceUrl) item.sourceUrl = sourceUrl;
+  // 服务端限制 sourceUrl 不超过 2048 字节；超长会导致整批同步被拒绝。
+  if (sourceUrl) item.sourceUrl = fitUtf8Bytes(sourceUrl, MAX_SOURCE_URL_BYTES);
   return item;
 }
 
@@ -102,4 +119,51 @@ export function chunkQueue(queue: readonly QueueItem[], size: number = SYNC_BATC
     batches.push(queue.slice(i, i + batchSize));
   }
   return batches;
+}
+
+/** 服务端以 HTTP 400 拒绝了这条内容：数据本身不合法，重试也不会被接受。 */
+export function isRejectedItemError(error: unknown): boolean {
+  return error instanceof ApiError && error.status === 400;
+}
+
+export interface ItemRetryOutcome<T, R> {
+  /** 服务端确认的条目及其响应。 */
+  accepted: Array<{ item: T; response: R }>;
+  /** 单独提交仍被拒绝（400）的条目。 */
+  rejected: T[];
+  /** 遇到 400 以外的错误（401 / 5xx / 网络等）时中止逐条重试，并带回该错误。 */
+  error: unknown;
+}
+
+/**
+ * 服务端拒绝整批内容时（某条不合法或请求体过大），逐条提交：
+ * - 确认的条目正常出队；
+ * - 仍被 400 拒绝的条目永远不会被接受，交给调用方丢弃，避免堵住整个队列；
+ * - 其他错误立即中止，剩余条目保留在队列中等待下次同步。
+ */
+export async function retryBatchItemByItem<T extends { clientId: string }, R>(
+  batch: readonly T[],
+  send: (item: T) => Promise<R>,
+  isConfirmed: (item: T, response: R) => boolean,
+  onRejected?: (item: T, error: unknown) => void,
+): Promise<ItemRetryOutcome<T, R>> {
+  const outcome: ItemRetryOutcome<T, R> = { accepted: [], rejected: [], error: null };
+  for (const item of batch) {
+    try {
+      const response = await send(item);
+      if (!isConfirmed(item, response)) {
+        outcome.error = new ApiError('BAD_RESPONSE', '服务端没有确认该条内容，已保留本地队列', 200);
+        return outcome;
+      }
+      outcome.accepted.push({ item, response });
+    } catch (error) {
+      if (!isRejectedItemError(error)) {
+        outcome.error = error;
+        return outcome;
+      }
+      outcome.rejected.push(item);
+      onRejected?.(item, error);
+    }
+  }
+  return outcome;
 }

@@ -14,6 +14,7 @@ import type {
   LoginResult,
   Message,
   PageDisplay,
+  PendingRegistrationResult,
   ProviderSetting,
   Result,
   Settings,
@@ -255,7 +256,7 @@ async function handleAuth(kind: 'login' | 'register'): Promise<void> {
   const result =
     kind === 'login'
       ? await safeSend<LoginResult>({ type: 'login', ...credentials })
-      : await safeSend<LoginResult>({ type: 'register', ...credentials });
+      : await safeSend<LoginResult | PendingRegistrationResult>({ type: 'register', ...credentials });
 
   setAuthBusy(false);
   if (!result.ok) {
@@ -265,6 +266,12 @@ async function handleAuth(kind: 'login' | 'register'): Promise<void> {
 
   els.password.value = '';
   els.serverUrl.value = result.data.serverUrl;
+  if (!result.data.loggedIn) {
+    // 注册模式为 approval：账号已创建，等待管理员审核。
+    setMessage(els.authMessage, `注册成功：${result.data.username}。${result.data.message}`, 'ok');
+    await refreshStatus();
+    return;
+  }
   const base = kind === 'login' ? '登录成功' : '注册成功并已登录';
   const warning = result.data.warning ? `。${result.data.warning}` : '';
   setMessage(els.authMessage, `${base}：${result.data.username}${warning}`, 'ok');

@@ -27,7 +27,14 @@ import {
 import { baiduDictProvider } from './shared/providers/baiduDict';
 import { bingProvider } from './shared/providers/bing';
 import { mymemoryProvider } from './shared/providers/mymemory';
-import { createQueueItem, enqueueWord, removeByClientIds, takeBatch } from './shared/queue';
+import {
+  createQueueItem,
+  enqueueWord,
+  isRejectedItemError,
+  removeByClientIds,
+  retryBatchItemByItem,
+  takeBatch,
+} from './shared/queue';
 import * as store from './shared/storage';
 import { createMemoryCache, translateText } from './shared/translate';
 import type { ProviderFn } from './shared/translate';
@@ -43,16 +50,20 @@ import type { ExtensionRelease } from './shared/updates';
 import { ProviderError, isBackgroundMessage } from './shared/types';
 import type {
   ApplyUpdateData,
+  AuthResponse,
   LoginResult,
   Message,
   PagePassagePayload,
   PageProgress,
   PageState,
   PassageQueueItem,
+  PassageSyncResponse,
   PassageSummary,
   PendingUpdate,
+  PendingRegistrationResult,
   ProviderId,
   ProviderSetting,
+  QueueItem,
   Result,
   SavePassageInput,
   SavePassageResult,
@@ -61,6 +72,7 @@ import type {
   Settings,
   StatusData,
   StoreUpdateCheck,
+  SyncResponse,
   SyncNowResult,
   TestServerResult,
   TranslatePagePayload,
@@ -309,6 +321,56 @@ function isAuthError(error: unknown): boolean {
   );
 }
 
+/** 一批单词同步后的处理结果：需出队的 clientId、其中已同步的条数，以及是否有条目未被确认。 */
+interface BatchOutcome {
+  removeIds: string[];
+  synced: number;
+  partial: boolean;
+}
+
+function warnDroppedItem(label: string, value: string, error: unknown): void {
+  console.warn(`[雪英语] 丢弃服务端拒绝的${label}（无法同步，以免堵住队列）：`, value, errorMessage(error));
+}
+
+/**
+ * 同步一批单词。整批被服务端拒绝（HTTP 400，例如某条数据不合法）时改为逐条提交：
+ * 仍被拒绝的条目永远不会被接受，直接丢弃，避免它堵住后面的所有单词。
+ */
+async function syncWordBatch(serverUrl: string, token: string, batch: readonly QueueItem[]): Promise<BatchOutcome> {
+  const isConfirmed = (item: QueueItem, response: SyncResponse): boolean =>
+    response.items.some((result) => result.clientId === item.clientId);
+  try {
+    const response = await api.syncWordbook(serverUrl, token, batch);
+    const doneIds = batch.filter((item) => isConfirmed(item, response)).map((item) => item.clientId);
+    if (doneIds.length === 0) {
+      throw new ApiError('BAD_RESPONSE', '服务端没有确认任何单词，已保留本地队列', 200);
+    }
+    return { removeIds: doneIds, synced: doneIds.length, partial: doneIds.length < batch.length };
+  } catch (error) {
+    if (!isRejectedItemError(error)) throw error;
+    if (batch.length === 1) {
+      // 这一条刚才就是单独提交的，仍然被拒绝。
+      warnDroppedItem('单词', batch[0].word, error);
+      return { removeIds: [batch[0].clientId], synced: 0, partial: false };
+    }
+    const retry = await retryBatchItemByItem(
+      batch,
+      (item) => api.syncWordbook(serverUrl, token, [item]),
+      isConfirmed,
+      (item, reason) => warnDroppedItem('单词', item.word, reason),
+    );
+    if (retry.error) throw retry.error;
+    return {
+      removeIds: [
+        ...retry.accepted.map(({ item }) => item.clientId),
+        ...retry.rejected.map((item) => item.clientId),
+      ],
+      synced: retry.accepted.length,
+      partial: false,
+    };
+  }
+}
+
 /** 同步单词队列：每次取队首 ≤100 条 POST /wordbook/sync，200 按 items 出队。 */
 async function syncWordQueue(
   serverUrl: string,
@@ -321,25 +383,87 @@ async function syncWordQueue(
       const queue = await store.getQueue();
       if (queue.length === 0) break;
       const batch = takeBatch(queue, SYNC_BATCH_SIZE);
-      const response = await api.syncWordbook(serverUrl, token, batch);
-      const batchIds = new Set(batch.map((item) => item.clientId));
-      const doneIds = new Set<string>();
-      for (const item of response.items) {
-        if (batchIds.has(item.clientId)) doneIds.add(item.clientId);
-      }
-      if (doneIds.size === 0) {
-        throw new ApiError('BAD_RESPONSE', '服务端没有确认任何单词，已保留本地队列', 200);
-      }
+      const outcome = await syncWordBatch(serverUrl, token, batch);
       await store.updateQueue((current) => ({
-        queue: removeByClientIds(current, doneIds),
+        queue: removeByClientIds(current, outcome.removeIds),
         meta: null,
       }));
-      synced += doneIds.size;
-      if (doneIds.size < batch.length) break; // 部分条目未被确认：保留它们，等待下次同步
+      synced += outcome.synced;
+      if (outcome.partial) break; // 部分条目未被确认：保留它们，等待下次同步
     }
     return { synced, error: null };
   } catch (error) {
     return { synced, error };
+  }
+}
+
+interface PassageBatchOutcome extends BatchOutcome {
+  summaries: PassageSummary[];
+}
+
+/**
+ * 同步一批句子/文章（规则同 syncWordBatch：整批被拒时逐条提交，丢弃仍被拒绝的条目）。
+ * 20 篇长文章合在一起可能超过服务端 1 MiB 的请求体上限，逐条提交后即可正常同步。
+ */
+async function syncPassageBatch(
+  serverUrl: string,
+  token: string,
+  batch: readonly PassageQueueItem[],
+): Promise<PassageBatchOutcome> {
+  const collect = (items: readonly PassageQueueItem[], response: PassageSyncResponse) => {
+    const byId = new Map<string, PassageQueueItem>(items.map((item) => [item.clientId, item]));
+    const done: PassageQueueItem[] = [];
+    const summaries: PassageSummary[] = [];
+    for (const result of response.items) {
+      const queued = byId.get(result.clientId);
+      if (!queued) continue;
+      done.push(queued);
+      summaries.push(passageSummaryFromSyncItem(result, queued.kind));
+    }
+    return { done, summaries };
+  };
+  const isConfirmed = (item: PassageQueueItem, response: PassageSyncResponse): boolean =>
+    response.items.some((result) => result.clientId === item.clientId);
+  try {
+    const response = await api.syncPassages(serverUrl, token, batch);
+    const { done, summaries } = collect(batch, response);
+    if (done.length === 0) {
+      throw new ApiError('BAD_RESPONSE', '服务端没有确认任何句子/文章，已保留本地队列', 200);
+    }
+    return {
+      removeIds: done.map((item) => item.clientId),
+      synced: done.length,
+      partial: done.length < batch.length,
+      summaries,
+    };
+  } catch (error) {
+    if (!isRejectedItemError(error)) throw error;
+    if (batch.length === 1) {
+      warnDroppedItem('句子/文章', (batch[0].title || batch[0].segments[0]?.text) ?? '', error);
+      return { removeIds: [batch[0].clientId], synced: 0, partial: false, summaries: [] };
+    }
+    const retry = await retryBatchItemByItem(
+      batch,
+      (item) => api.syncPassages(serverUrl, token, [item]),
+      isConfirmed,
+      (item, reason) => warnDroppedItem('句子/文章', (item.title || item.segments[0]?.text) ?? '', reason),
+    );
+    if (retry.error) throw retry.error;
+    const accepted = retry.accepted.map(({ item }) => item);
+    const { summaries } = collect(accepted, {
+      accepted: accepted.length,
+      duplicates: 0,
+      items: retry.accepted.flatMap(({ response }) => response.items),
+    });
+    return {
+      removeIds: [
+        ...accepted.map((item) => item.clientId),
+        ...retry.rejected.map((item) => item.clientId),
+      ],
+      synced: accepted.length,
+      partial: false,
+      summaries,
+    };
   }
 }
 
@@ -355,26 +479,14 @@ async function syncPassageQueue(
       const queue = await store.getPassageQueue();
       if (queue.length === 0) break;
       const batch = takePassageBatch(queue, PASSAGE_SYNC_BATCH_SIZE);
-      const response = await api.syncPassages(serverUrl, token, batch);
-      const batchById = new Map<string, PassageQueueItem>(
-        batch.map((item) => [item.clientId, item]),
-      );
-      const doneIds = new Set<string>();
-      for (const item of response.items) {
-        const queued = batchById.get(item.clientId);
-        if (!queued) continue;
-        doneIds.add(item.clientId);
-        summaries.push(passageSummaryFromSyncItem(item, queued.kind));
-      }
-      if (doneIds.size === 0) {
-        throw new ApiError('BAD_RESPONSE', '服务端没有确认任何句子/文章，已保留本地队列', 200);
-      }
+      const outcome = await syncPassageBatch(serverUrl, token, batch);
       await store.updatePassageQueue((current) => ({
-        queue: removePassageByClientIds(current, doneIds),
+        queue: removePassageByClientIds(current, outcome.removeIds),
         meta: null,
       }));
-      synced += doneIds.size;
-      if (doneIds.size < batch.length) break; // 部分条目未被确认：保留它们，等待下次同步
+      synced += outcome.synced;
+      summaries.push(...outcome.summaries);
+      if (outcome.partial) break; // 部分条目未被确认：保留它们，等待下次同步
     }
     return { synced, summaries, error: null };
   } catch (error) {
@@ -524,7 +636,7 @@ async function handleCollectPassages(tabIdInput?: number): Promise<Result<PagePa
 async function handleAuth(
   kind: 'login' | 'register',
   message: { username: string; password: string; serverUrl: string },
-): Promise<Result<LoginResult>> {
+): Promise<Result<LoginResult | PendingRegistrationResult>> {
   const username = (message.username ?? '').trim();
   const password = message.password ?? '';
   const rawServerUrl = (message.serverUrl ?? '').trim();
@@ -541,10 +653,26 @@ async function handleAuth(
 
   const previous = await store.getAuth();
   try {
-    const response =
-      kind === 'login'
-        ? await api.login(serverUrl, username, password)
-        : await api.register(serverUrl, username, password);
+    let response: AuthResponse;
+    if (kind === 'login') {
+      response = await api.login(serverUrl, username, password);
+    } else {
+      const registered = await api.register(serverUrl, username, password);
+      if ('pending' in registered) {
+        // 服务端注册模式为 approval：账号已创建，等待管理员审核，审核通过后才能登录。
+        await store.saveSettings({ serverUrl });
+        const pendingResult: PendingRegistrationResult = {
+          loggedIn: false,
+          pending: true,
+          username: registered.user.username || username,
+          userId: registered.user.id,
+          serverUrl,
+          message: '账号已创建，等待管理员审核，审核通过后即可登录',
+        };
+        return ok(pendingResult);
+      }
+      response = registered;
+    }
     const effectiveUsername = response.user.username || username;
     await store.setAuth({
       token: response.token,

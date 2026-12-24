@@ -58,6 +58,23 @@ describe('api client', () => {
     expect(urls[0]).toBe('https://api.example.com/api/v1/auth/register');
   });
 
+  it('returns a pending registration when the server requires admin approval', async () => {
+    const fetchImpl: FetchLike = async () =>
+      jsonResponse({ pending: true, user: { id: 3, username: 'carol' } }, 201);
+
+    const result = await register('https://api.example.com', 'carol', 'test-password-123', { fetchImpl });
+
+    expect(result).toEqual({ pending: true, user: { id: 3, username: 'carol' } });
+  });
+
+  it('still rejects a registration response without a token or pending flag', async () => {
+    const fetchImpl: FetchLike = async () => jsonResponse({ user: { id: 3, username: 'carol' } }, 201);
+
+    await expect(
+      register('https://api.example.com', 'carol', 'test-password-123', { fetchImpl }),
+    ).rejects.toMatchObject({ code: 'BAD_RESPONSE' });
+  });
+
   it('maps a 401 error body to ApiError', async () => {
     const fetchImpl: FetchLike = async () =>
       jsonResponse({ error: { code: 'INVALID_CREDENTIALS', message: '用户名或密码错误' } }, 401);

@@ -212,6 +212,39 @@ describe('normalizePassageInput', () => {
     const total = result.value.segments.reduce((sum, segment) => sum + segment.text.length, 0);
     expect(total).toBe(MAX_PASSAGE_TEXT_LENGTH);
   });
+
+  it('skips segments without letters or digits, which the server rejects', () => {
+    const symbolsOnly = normalizePassageInput({
+      kind: 'sentence',
+      segments: [{ text: '……', translation: '……' }],
+    });
+    expect(symbolsOnly).toMatchObject({ ok: false, error: { code: 'EMPTY_PASSAGE' } });
+
+    const mixed = normalizePassageInput({
+      kind: 'article',
+      segments: [
+        { text: '——', translation: '' },
+        { text: 'Hello.', translation: '你好。' },
+      ],
+    });
+    expect(mixed.ok).toBe(true);
+    if (!mixed.ok) return;
+    expect(mixed.value.segments).toEqual([{ text: 'Hello.', translation: '你好。' }]);
+  });
+
+  it('caps the total translation length at 20000 characters', () => {
+    const result = normalizePassageInput({
+      kind: 'article',
+      segments: [
+        { text: 'First sentence.', translation: '译'.repeat(15000) },
+        { text: 'Second sentence.', translation: '译'.repeat(10000) },
+      ],
+    });
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.value.segments[0].translation).toHaveLength(15000);
+    expect(result.value.segments[1].translation).toHaveLength(5000);
+  });
 });
 
 // ---------------------------------------------------------------------------

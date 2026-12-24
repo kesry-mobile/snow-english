@@ -1,9 +1,13 @@
 import { describe, expect, it } from 'vitest';
+import { ApiError } from '../src/shared/api';
 import {
+  fitUtf8Bytes,
   chunkQueue,
   createQueueItem,
   enqueueWord,
+  isRejectedItemError,
   removeByClientIds,
+  retryBatchItemByItem,
   takeBatch,
 } from '../src/shared/queue';
 import type { QueueItem } from '../src/shared/types';
@@ -49,6 +53,27 @@ describe('createQueueItem', () => {
     expect(item).not.toHaveProperty('phonetic');
     expect(item).not.toHaveProperty('sourceUrl');
     expect(item.translation).toBe('');
+  });
+
+  it('caps sourceUrl at 2048 UTF-8 bytes so the server accepts the batch', () => {
+    const item = createQueueItem({
+      word: 'hi',
+      translation: '',
+      sourceUrl: `https://example.com/${'a'.repeat(3000)}`,
+    });
+    expect(item.sourceUrl).toHaveLength(2048);
+  });
+});
+
+describe('fitUtf8Bytes', () => {
+  it('keeps values within the byte limit', () => {
+    expect(fitUtf8Bytes('https://example.com/a', 2048)).toBe('https://example.com/a');
+  });
+
+  it('cuts by UTF-8 bytes without splitting a character', () => {
+    expect(fitUtf8Bytes('a'.repeat(3000), 2048)).toHaveLength(2048);
+    // 每个汉字占 3 字节：2048 字节容纳 682 个完整字符。
+    expect(fitUtf8Bytes('汉'.repeat(1000), 2048)).toHaveLength(682);
   });
 });
 
@@ -155,5 +180,73 @@ describe('takeBatch / removeByClientIds / chunkQueue', () => {
     const chunks = chunkQueue(queue);
     expect(chunks.map((chunk) => chunk.length)).toEqual([100, 100, 50]);
     expect(chunks[2][0].clientId).toBe('c200');
+  });
+});
+
+describe('retryBatchItemByItem', () => {
+  const item = (clientId: string): QueueItem => makeItem({ clientId, word: `word-${clientId}` });
+  const isConfirmed = (it: QueueItem, response: { items: { clientId: string }[] }): boolean =>
+    response.items.some((result) => result.clientId === it.clientId);
+  const accept = async (it: QueueItem): Promise<{ items: { clientId: string }[] }> => ({
+    items: [{ clientId: it.clientId }],
+  });
+
+  it('accepts confirmed items and reports the ones the server rejects with 400', async () => {
+    const sent: string[] = [];
+    const rejected: string[] = [];
+    const outcome = await retryBatchItemByItem(
+      [item('a'), item('b'), item('c')],
+      async (it) => {
+        sent.push(it.clientId);
+        if (it.clientId === 'b') throw new ApiError('BAD_REQUEST', '第 2 条字段过长', 400);
+        return accept(it);
+      },
+      isConfirmed,
+      (it) => rejected.push(it.clientId),
+    );
+
+    expect(sent).toEqual(['a', 'b', 'c']);
+    expect(outcome.accepted.map(({ item: it }) => it.clientId)).toEqual(['a', 'c']);
+    expect(outcome.rejected.map((it) => it.clientId)).toEqual(['b']);
+    expect(rejected).toEqual(['b']);
+    expect(outcome.error).toBeNull();
+  });
+
+  it('stops at the first other error so the remaining items are retried later', async () => {
+    const sent: string[] = [];
+    const outcome = await retryBatchItemByItem(
+      [item('a'), item('b'), item('c')],
+      async (it) => {
+        sent.push(it.clientId);
+        if (it.clientId === 'b') throw new ApiError('UNAUTHORIZED', '需要登录', 401);
+        return accept(it);
+      },
+      isConfirmed,
+    );
+
+    expect(sent).toEqual(['a', 'b']);
+    expect(outcome.accepted).toHaveLength(1);
+    expect(outcome.rejected).toHaveLength(0);
+    expect((outcome.error as ApiError).status).toBe(401);
+  });
+
+  it('reports an item the server did not acknowledge instead of dropping it', async () => {
+    const outcome = await retryBatchItemByItem(
+      [item('a'), item('b')],
+      async () => ({ items: [] }),
+      isConfirmed,
+    );
+
+    expect(outcome.accepted).toHaveLength(0);
+    expect(outcome.rejected).toHaveLength(0);
+    expect((outcome.error as ApiError).code).toBe('BAD_RESPONSE');
+  });
+
+  it('treats only HTTP 400 as a permanent rejection', () => {
+    expect(isRejectedItemError(new ApiError('BAD_REQUEST', 'bad', 400))).toBe(true);
+    expect(isRejectedItemError(new ApiError('UNAUTHORIZED', 'expired', 401))).toBe(false);
+    expect(isRejectedItemError(new ApiError('INTERNAL', 'boom', 500))).toBe(false);
+    expect(isRejectedItemError(new Error('boom'))).toBe(false);
+    expect(isRejectedItemError(null)).toBe(false);
   });
 });

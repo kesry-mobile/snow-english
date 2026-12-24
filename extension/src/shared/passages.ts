@@ -37,6 +37,11 @@ export type NormalizePassageResult =
   | { ok: true; value: NormalizedPassageInput }
   | { ok: false; error: { code: string; message: string } };
 
+/** 是否含有字母或数字（与服务端判断内容有效的规则一致）；纯符号内容服务端无法分析，会拒绝。 */
+export function hasLetterOrDigit(text: string): boolean {
+  return /[\p{L}\p{Nd}]/u.test(text ?? '');
+}
+
 /** 规范化保存请求：过滤空段、限制段数与原文总长、补默认值。 */
 export function normalizePassageInput(
   input: SavePassageInput,
@@ -61,16 +66,22 @@ export function normalizePassageInput(
 
   const segments: PassageSegment[] = [];
   let totalTextLength = 0;
+  let totalTranslationLength = 0;
   for (const raw of rawSegments) {
     if (segments.length >= MAX_PASSAGE_SEGMENTS) break;
     const text = raw.text.trim();
-    if (!text) continue;
+    // 纯符号、没有字母或数字的内容服务端分析不出句子，会整批拒绝：直接跳过。
+    if (!text || !hasLetterOrDigit(text)) continue;
     const remaining = MAX_PASSAGE_TEXT_LENGTH - totalTextLength;
     if (remaining <= 0) break;
     const clipped = text.length > remaining ? text.slice(0, remaining) : text;
     if (!clipped) break;
     totalTextLength += clipped.length;
-    segments.push({ text: clipped, translation: raw.translation.trim() });
+    // 服务端限制译文总长不超过 20000 字符：按剩余额度裁剪。
+    const translationBudget = Math.max(0, MAX_PASSAGE_TEXT_LENGTH - totalTranslationLength);
+    const translation = raw.translation.trim().slice(0, translationBudget);
+    totalTranslationLength += translation.length;
+    segments.push({ text: clipped, translation });
   }
 
   if (segments.length === 0) {

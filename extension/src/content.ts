@@ -13,6 +13,7 @@ import {
   shouldAutoSavePage,
 } from './shared/autoSave';
 import { translateChromeBuiltin } from './shared/providers/chromeBuiltin';
+import { hasLetterOrDigit } from './shared/passages';
 import { getSettings, sanitizeSettings } from './shared/storage';
 import type {
   AutoSaveStatus,
@@ -608,6 +609,8 @@ async function openTranslationCard(rawText: string, options: OpenCardOptions): P
 }
 
 async function autoSaveCardPassage(current: SnowUi, card: CardState, seq: number): Promise<void> {
+  // 纯符号内容（没有字母或数字）服务端无法分析，不自动保存，也不显示失败状态。
+  if (!hasLetterOrDigit(card.text)) return;
   card.autoSaveStatus = 'saving';
   showCardStatus(current, autoSaveStatusText('saving'));
   const result = await sendToBackground<SavePassageResult>({
