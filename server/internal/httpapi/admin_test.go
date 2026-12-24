@@ -428,11 +428,13 @@ func TestChangePassword(t *testing.T) {
 		{"currentPassword": testPassword, "newPassword": "short"},
 		{"currentPassword": testPassword, "newPassword": strings.Repeat("p", 129)},
 		{"currentPassword": testPassword},
-		{"newPassword": newPassword},
 		{},
 	} {
 		assertErrorCode(t, env.do(http.MethodPost, newPath, alice.Token, body), http.StatusBadRequest, "BAD_REQUEST")
 	}
+	// A valid new password without the current password is treated like a
+	// wrong current password (400, still not a 401).
+	assertErrorCode(t, env.do(http.MethodPost, newPath, alice.Token, map[string]any{"newPassword": newPassword}), http.StatusBadRequest, "INVALID_CURRENT_PASSWORD")
 	assertErrorCode(t, env.doRaw(http.MethodPost, newPath, alice.Token, strings.NewReader("{")), http.StatusBadRequest, "BAD_REQUEST")
 
 	// A wrong current password is a 400 with a dedicated code, never a 401

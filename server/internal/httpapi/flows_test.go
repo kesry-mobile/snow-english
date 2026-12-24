@@ -644,7 +644,15 @@ func TestCheckinsFollowClientTimezone(t *testing.T) {
 	if localToday == utcToday {
 		t.Fatalf("test setup: local date %s must differ from the UTC date %s", localToday, utcToday)
 	}
-	withZone := map[string]string{"X-Timezone-Offset": strconv.Itoa(offset)}
+	// doHeaders passes the headers verbatim, so the bearer token is added here.
+	zoneHeaders := func(rawOffset string) map[string]string {
+		headers := map[string]string{"Authorization": "Bearer " + auth.Token}
+		if rawOffset != "" {
+			headers["X-Timezone-Offset"] = rawOffset
+		}
+		return headers
+	}
+	withZone := zoneHeaders(strconv.Itoa(offset))
 
 	type checkinResult struct {
 		Checkin model.Checkin `json:"checkin"`
@@ -708,7 +716,7 @@ func TestCheckinsFollowClientTimezone(t *testing.T) {
 
 	// The header accepts the documented range and ignores anything else.
 	for _, minutes := range []int{-720, 840} {
-		headers := map[string]string{"X-Timezone-Offset": strconv.Itoa(minutes)}
+		headers := zoneHeaders(strconv.Itoa(minutes))
 		want := time.Now().In(time.FixedZone("", minutes*60)).Format(model.DateLayout)
 		resp = env.doHeaders(http.MethodGet, "/api/v1/stats/summary", headers, nil)
 		assertStatus(t, resp, http.StatusOK)
@@ -717,10 +725,7 @@ func TestCheckinsFollowClientTimezone(t *testing.T) {
 		}
 	}
 	for _, raw := range []string{"", "abc", "12.5", "900", "-800"} {
-		headers := map[string]string{}
-		if raw != "" {
-			headers["X-Timezone-Offset"] = raw
-		}
+		headers := zoneHeaders(raw)
 		resp = env.doHeaders(http.MethodGet, "/api/v1/stats/summary", headers, nil)
 		assertStatus(t, resp, http.StatusOK)
 		if got := decodeBody[model.StatsSummary](t, resp.body).Last7Days[6].Date; got != utcToday {

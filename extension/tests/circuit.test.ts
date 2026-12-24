@@ -23,7 +23,7 @@ describe('CircuitBreaker', () => {
   it('opens after the threshold of consecutive failures and then fails fast', async () => {
     let now = 0;
     let calls = 0;
-    const breaker = new CircuitBreaker({ failureThreshold: 3, cooldownMs: 60_000, now: () => now });
+    const breaker = new CircuitBreaker({ failureThreshold: 3, cooldownMs: 60_000, providerId: 'bing', now: () => now });
     const guarded = breaker.guard(async () => {
       calls += 1;
       throw new ProviderError('HTTP_ERROR', 'boom', { provider: 'bing' });

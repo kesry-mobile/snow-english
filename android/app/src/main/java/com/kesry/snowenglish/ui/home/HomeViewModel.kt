@@ -9,7 +9,7 @@ import com.kesry.snowenglish.domain.model.PrioritySentence
 import com.kesry.snowenglish.domain.srs.CardState
 import com.kesry.snowenglish.domain.stats.GoalCalculator
 import com.kesry.snowenglish.util.DateUtils
-import com.kesry.snowenglish.util.reEmitAtMidnight
+import com.kesry.snowenglish.util.DateUtils.reEmitAtMidnight
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
