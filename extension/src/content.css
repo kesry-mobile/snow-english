@@ -323,26 +323,38 @@
 
 .snow-trans-block {
   display: block !important;
+  box-sizing: border-box !important;
+  max-width: 100% !important;
   margin: 4px 0 10px !important;
   padding: 6px 10px !important;
   border-left: 3px solid #60a5fa !important;
   border-radius: 4px !important;
   background: rgba(96, 165, 250, 0.12) !important;
   color: inherit !important;
+  font-family: inherit !important;
   font-size: 0.94em !important;
+  font-style: normal !important;
   font-weight: 400 !important;
+  letter-spacing: normal !important;
   line-height: 1.6 !important;
   text-align: left !important;
+  text-decoration: none !important;
+  text-transform: none !important;
   white-space: pre-wrap !important;
   overflow-wrap: anywhere !important;
 }
 
 .snow-trans-inline {
+  display: inline !important;
   margin-left: 0.35em !important;
   color: #2563eb !important;
   font-size: 0.94em !important;
+  font-style: normal !important;
   font-weight: 400 !important;
+  letter-spacing: normal !important;
   opacity: 0.95;
+  text-decoration: none !important;
+  text-transform: none !important;
   overflow-wrap: anywhere !important;
 }
 

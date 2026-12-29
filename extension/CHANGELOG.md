@@ -3,6 +3,18 @@
 All notable changes to the Snow English Chrome extension are documented here.
 Format based on [Keep a Changelog](https://keepachangelog.com/); versioning follows [SemVer](https://semver.org/).
 
+## [0.4.3] - 2026-12-29
+
+### Fixed
+
+- Full-page translation no longer breaks page styles (reported on GitHub, where translated blue blocks were inserted into the action row and the sidebar):
+  - Visually hidden text is no longer extracted for translation: screen-reader-only text (`sr-only`, 1×1 px), `display:none`, `visibility:hidden`, `opacity:0`, negative `text-indent` clipping, `hidden` and `aria-hidden` descendants are skipped. Icon buttons and tooltip wrappers whose only text is hidden are no longer translated into visible blocks.
+  - Translation blocks are appended inside the translated element instead of being inserted as siblings, so they never become new flex/grid items that wrap or shift a row. Elements that are themselves layout containers (`flex`, `grid`, `inline`, `contents`, …) and short text inside horizontal flex rows (nav bars, button rows) are skipped.
+  - The translation nodes use a custom `<snow-trans>` tag, so page rules targeting `div` / `span` do not restyle them; font size is based on the surrounding text (so translations inside headings stay body-sized) and style resets (font style/weight, letter spacing, text transform, decoration) are applied.
+  - Translation-only mode falls back to bilingual for blocks containing links, buttons, media or styled inline elements, so links and their styling stay visible and clickable.
+  - Elements inside links, summaries, labels and `aria-hidden` regions are not translated on their own.
+- Version bumped to 0.4.3.
+
 ## [0.4.2] - 2026-12-24
 
 ### Fixed

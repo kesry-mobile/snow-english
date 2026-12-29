@@ -672,6 +672,12 @@ const SKIP_ANCESTOR_SELECTOR = [
   'select',
   'option',
   'button',
+  'a',
+  'summary',
+  'label',
+  '[role="button"]',
+  '[role="link"]',
+  '[aria-hidden="true"]',
   'input',
   'svg',
   'canvas',
@@ -684,6 +690,7 @@ const SKIP_ANCESTOR_SELECTOR = [
   '[data-snow-translated="1"]',
   '[data-snow-trans="1"]',
   '[data-snow-root="1"]',
+  '[data-snow-orig-nodes="1"]',
 ].join(', ');
 
 const EXCLUDED_TEXT_TAGS = new Set([
@@ -771,9 +778,40 @@ function hasBlockChild(element: Element): boolean {
   return false;
 }
 
-/** 提取块内可翻译文本（跳过 script/style/code 等，以及已插入的译文节点）。 */
+/**
+ * 后代元素对“文本”而言是否不可见（不参与翻译）：sr-only（1×1 像素的读屏器专用文本）、
+ * display:none、visibility:hidden、opacity:0、负缩进裁剪、aria-hidden、hidden 属性。
+ * 只用于判断是否跳过该后代的文字：display:contents 本身没有盒子，按可见处理并继续遍历其子节点。
+ */
+function isHiddenForText(element: Element): boolean {
+  if (element.hasAttribute('hidden')) return true;
+  if (element.getAttribute('aria-hidden') === 'true') return true;
+  if (!(element instanceof HTMLElement)) return false;
+  const style = getComputedStyle(element);
+  if (style.display === 'none' || style.visibility !== 'visible') return true;
+  if (style.display !== 'contents') {
+    const rect = element.getBoundingClientRect();
+    if (rect.width < 2 || rect.height < 1) return true;
+  }
+  if (Number.parseFloat(style.opacity) === 0) return true;
+  if (style.overflow === 'hidden') {
+    const textIndent = Number.parseFloat(style.textIndent);
+    if (Number.isFinite(textIndent) && textIndent <= -100) return true;
+  }
+  return false;
+}
+
+/** 提取块内可翻译文本（跳过 script/style/code 等、视觉隐藏的后代，以及已插入的译文节点）。 */
 function extractBlockText(element: Element): string {
   const parts: string[] = [];
+  const hiddenCache = new WeakMap<Element, boolean>();
+  const isHidden = (el: Element): boolean => {
+    const cached = hiddenCache.get(el);
+    if (cached !== undefined) return cached;
+    const result = isHiddenForText(el);
+    hiddenCache.set(el, result);
+    return result;
+  };
   const visit = (node: Node): void => {
     if (node.nodeType === Node.TEXT_NODE) {
       parts.push(node.textContent ?? '');
@@ -793,6 +831,7 @@ function extractBlockText(element: Element): string {
     ) {
       return;
     }
+    if (isHidden(child)) return;
     for (const grandchild of Array.from(child.childNodes)) visit(grandchild);
   };
   for (const child of Array.from(element.childNodes)) visit(child);
@@ -823,6 +862,30 @@ function isTranslatableText(text: string): boolean {
   return /\p{L}/u.test(text);
 }
 
+/** 可以作为译文容器的块级显示类型；flex/grid/inline/contents 等布局容器不插入译文，避免破坏页面布局。 */
+function isTranslatableDisplay(display: string): boolean {
+  return (
+    display === 'block' ||
+    display.startsWith('block ') ||
+    display === 'list-item' ||
+    display === 'table-cell' ||
+    display === 'table-caption' ||
+    display === 'flow-root'
+  );
+}
+
+/**
+ * 元素的直接父级是否为横向 flex 行（导航栏、按钮行等）：这类容器里的元素高度被挤动就会错位，
+ * 因此跳过（纵向 flex 与普通块级流不受影响）。
+ */
+function isInRowFlexParent(element: Element): boolean {
+  const parent = element.parentElement;
+  if (!parent) return false;
+  const style = getComputedStyle(parent);
+  if (!style.display.includes('flex')) return false;
+  return style.flexDirection !== 'column' && style.flexDirection !== 'column-reverse';
+}
+
 function collectTranslatableBlocks(): Element[] {
   const blocks: Element[] = [];
   const candidates = document.querySelectorAll(BLOCK_SELECTOR);
@@ -831,8 +894,12 @@ function collectTranslatableBlocks(): Element[] {
     if (element.closest(SKIP_ANCESTOR_SELECTOR)) continue;
     if (element.isContentEditable) continue;
     if (hasBlockChild(element)) continue;
+    // 布局容器（flex/grid/inline/contents 等）不翻译：插入译文会改变容器布局。
+    if (!isTranslatableDisplay(getComputedStyle(element).display)) continue;
     const text = extractBlockText(element);
     if (!isTranslatableText(text)) continue;
+    // 横向 flex 行里的短文本（导航、按钮行、徽标）容易因高度变化而错位：跳过；长文本（正文段落）仍翻译。
+    if (isInRowFlexParent(element) && text.length < 60) continue;
     if (element.getClientRects().length === 0) continue;
     if (isVisuallyHidden(element)) continue;
     blocks.push(element);
@@ -840,13 +907,65 @@ function collectTranslatableBlocks(): Element[] {
   return blocks;
 }
 
-/** 仅译文模式下能否安全替换：含图片/媒体/表单控件等复杂内容的块回退为双语。 */
+/** 仅译文模式允许保留的简单行内格式标签；含链接、控件或带样式的子元素时回退为双语，避免丢失样式与交互。 */
+const SIMPLE_INLINE_TAGS = new Set([
+  'SPAN',
+  'EM',
+  'STRONG',
+  'B',
+  'I',
+  'U',
+  'S',
+  'SMALL',
+  'MARK',
+  'SUP',
+  'SUB',
+  'ABBR',
+  'CITE',
+  'Q',
+  'TIME',
+  'BR',
+  'WBR',
+]);
+
+/**
+ * 仅译文模式下能否安全替换：含图片/媒体/表单控件/链接/按钮，或含带样式、非简单行内标签的子元素时
+ * 回退为双语对照（保留原文的链接与样式）。
+ */
 function canReplaceOriginal(element: Element): boolean {
-  return (
+  if (
     element.querySelector(
-      'img, picture, video, audio, svg, canvas, iframe, input, button, select, textarea',
-    ) === null
-  );
+      'img, picture, video, audio, svg, canvas, iframe, input, button, select, textarea, label, a, summary, [role="button"], [role="link"]',
+    ) !== null
+  ) {
+    return false;
+  }
+  for (const child of Array.from(element.querySelectorAll('*'))) {
+    if (!SIMPLE_INLINE_TAGS.has(child.tagName)) return false;
+    if (child.hasAttribute('class') || child.hasAttribute('style') || child.hasAttribute('id')) return false;
+  }
+  return true;
+}
+
+/**
+ * 译文块的基准字号：取元素与父元素中较小的字号再乘 0.94，避免译文放在标题里时跟着标题字号放大。
+ */
+function translationFontSize(element: Element): string {
+  const own = Number.parseFloat(getComputedStyle(element).fontSize);
+  const parentSize = element.parentElement ? Number.parseFloat(getComputedStyle(element.parentElement).fontSize) : NaN;
+  const base = Number.isFinite(own) && Number.isFinite(parentSize) ? Math.min(own, parentSize) : own;
+  return Number.isFinite(base) ? `${(base * 0.94).toFixed(1)}px` : '';
+}
+
+/**
+ * 译文节点使用自定义标签 snow-trans（而不是 div/span），避免命中页面针对 div/span 的样式选择器；
+ * 样式由 .snow-trans-block / .snow-trans-inline 提供。
+ */
+function createTranslationNode(className?: string): HTMLElement {
+  const node = document.createElement('snow-trans');
+  if (className) node.className = className;
+  node.setAttribute('data-snow-trans', '1');
+  return node;
 }
 
 function insertTranslation(
@@ -867,40 +986,35 @@ function insertTranslation(
     element.setAttribute('data-snow-display', 'translationOnly');
     // 原始子节点整体移入隐藏容器（而不是序列化成 HTML）：恢复时原样移回，
     // 节点上由页面脚本注册的事件监听器不会丢失。
-    const original = document.createElement('span');
+    const original = document.createElement('snow-orig');
     original.setAttribute('data-snow-orig-nodes', '1');
     original.hidden = true;
     original.style.display = 'none';
     while (element.firstChild) original.appendChild(element.firstChild);
     element.appendChild(original);
-    const translated = document.createElement('span');
-    translated.setAttribute('data-snow-trans', '1');
+    const translated = createTranslationNode();
     translated.textContent = translation;
     element.appendChild(translated);
     return;
   }
   element.setAttribute('data-snow-display', 'bilingual');
 
+  const fontSize = translationFontSize(element);
+
   if (style === 'inline') {
-    const span = document.createElement('span');
-    span.className = 'snow-trans-inline';
-    span.setAttribute('data-snow-trans', '1');
+    const span = createTranslationNode('snow-trans-inline');
     span.textContent = `（${translation}）`;
+    if (fontSize) span.style.setProperty('font-size', fontSize, 'important');
     element.appendChild(span);
     return;
   }
 
-  const block = document.createElement('div');
-  block.className = 'snow-trans-block';
-  block.setAttribute('data-snow-trans', '1');
+  // 译文放在元素内部（而不是作为兄弟节点插入）：flex/grid 布局里的兄弟节点会成为新的布局项，
+  // 导致整行换行、错位；放在元素内部只会让该元素自身变高，不会改变父级布局结构。
+  const block = createTranslationNode('snow-trans-block');
   block.textContent = translation;
-
-  // li/td/th 内部插入译文，避免在 ul/ol/table 结构里产生非法兄弟节点。
-  if (element.tagName === 'LI' || element.tagName === 'TD' || element.tagName === 'TH') {
-    element.appendChild(block);
-  } else {
-    element.insertAdjacentElement('afterend', block);
-  }
+  if (fontSize) block.style.setProperty('font-size', fontSize, 'important');
+  element.appendChild(block);
 }
 
 function updateTranslatingState(run: PageRun): void {
