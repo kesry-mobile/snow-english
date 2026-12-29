@@ -989,7 +989,7 @@ function insertTranslation(
     const original = document.createElement('snow-orig');
     original.setAttribute('data-snow-orig-nodes', '1');
     original.hidden = true;
-    original.style.display = 'none';
+    original.style.setProperty('display', 'none', 'important');
     while (element.firstChild) original.appendChild(element.firstChild);
     element.appendChild(original);
     const translated = createTranslationNode();
